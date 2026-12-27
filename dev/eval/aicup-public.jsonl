@@ -1,0 +1,63 @@
+{"id": "ap-01", "category": "normal", "question": "what is the link of th eAIdea platform?", "gold": ["data/knowledge/aicup-public.md#（開頭）"]}
+{"id": "ap-02", "category": "normal", "question": "what do I have to build?", "gold": ["data/knowledge/aicup-public.md#Task: What Participants Must Build"]}
+{"id": "ap-03", "category": "normal", "question": "where does the prediction go?", "gold": ["data/knowledge/aicup-public.md#Task: What Participants Must Build", "data/knowledge/aicup-public.md#Submission Format and Daily Limit"]}
+{"id": "ap-04", "category": "normal", "question": "what is the format of the predictions?", "gold": ["data/knowledge/aicup-public.md#Submission Format and Daily Limit"]}
+{"id": "ap-05", "category": "normal", "question": "what is a defect in this project?", "gold": ["data/knowledge/aicup-public.md#Defect Types: Kinds of Defects in the Solar Panel Images"]}
+{"id": "ap-06", "category": "normal", "question": "how many classes do we have for this project?", "gold": ["data/knowledge/aicup-public.md#Defect Types: Kinds of Defects in the Solar Panel Images", "data/knowledge/aicup-public.md#Labels and Annotation Format"]}
+{"id": "ap-07", "category": "normal", "question": "should the project be explainable?", "gold": ["data/knowledge/aicup-public.md#Suggested Techniques and Goal", "data/knowledge/aicup-public.md#Task: What Participants Must Build"]}
+{"id": "ap-08", "category": "normal", "question": "will the dataset be adjusted during the competition?", "gold": ["data/knowledge/aicup-public.md#Dataset: Images and Splits"]}
+{"id": "ap-09", "category": "normal", "question": "how is the defect location annotated?", "gold": ["data/knowledge/aicup-public.md#Labels and Annotation Format"]}
+{"id": "ap-10", "category": "normal", "question": "when is the starting time?", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-11", "category": "normal", "question": "what is the public leaderboard about? like what is it for?", "gold": ["data/knowledge/aicup-public.md#Public Leaderboard"]}
+{"id": "ap-12", "category": "normal", "question": "is public leaderboard part of the ranking?", "gold": ["data/knowledge/aicup-public.md#Public Leaderboard"]}
+{"id": "ap-13", "category": "normal", "question": "what is private leaderboard about?", "gold": ["data/knowledge/aicup-public.md#Private Leaderboard and Final Submission"]}
+{"id": "ap-14", "category": "normal", "question": "When can I see the private leaderboard?", "gold": ["data/knowledge/aicup-public.md#Private Leaderboard and Final Submission", "data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-15", "category": "normal", "question": "how is the score of the final formula calculated?", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Final Score Formula"]}
+{"id": "ap-16", "category": "normal", "question": "what is F1_TIoU?", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Defect Location Score (F1_TIoU)"]}
+{"id": "ap-17", "category": "normal", "question": "what is F1_TEXT?", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Root-Cause Text Score (F1_TEXT)"]}
+{"id": "ap-18", "category": "normal", "question": "what does F1_TEXT measure?", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Root-Cause Text Score (F1_TEXT)"]}
+{"id": "ap-19", "category": "normal", "question": "how are the leaderboard's results calculated?", "gold": ["data/knowledge/aicup-public.md#Official Evaluation Kit", "data/knowledge/aicup-public.md#Public Leaderboard", "data/knowledge/aicup-public.md#Private Leaderboard and Final Submission", "data/knowledge/aicup-public.md#Evaluation Metric: Final Score Formula"]}
+{"id": "ap-20", "category": "normal", "question": "can adults enter this test or not?", "gold": ["data/knowledge/aicup-public.md#Eligibility: Student Teams and Social Teams"]}
+{"id": "ap-21", "category": "normal", "question": "who may enter this competition?", "gold": ["data/knowledge/aicup-public.md#Eligibility: Student Teams and Social Teams"]}
+{"id": "ap-22", "category": "normal", "question": "how many members can one team have at most?", "gold": ["data/knowledge/aicup-public.md#Team Rules and Accounts"]}
+{"id": "ap-23", "category": "normal", "question": "are pretrained models allowed?", "gold": ["data/knowledge/aicup-public.md#Rule: External Data and Pretrained Models Are Allowed"]}
+{"id": "ap-24", "category": "normal", "question": "what can't teams manually do?", "gold": ["data/knowledge/aicup-public.md#Rule: No Manual Labeling or Editing of Test Results (No Fixing Predictions by Hand)"]}
+{"id": "ap-25", "category": "normal", "question": "what can't teams share?", "gold": ["data/knowledge/aicup-public.md#Rule: Sharing Code and Discussion Between Teams"]}
+{"id": "ap-26", "category": "normal", "question": "what can teams share?", "gold": ["data/knowledge/aicup-public.md#Rule: Sharing Code and Discussion Between Teams"]}
+{"id": "ap-27", "category": "normal", "question": "what should the submission include?", "gold": ["data/knowledge/aicup-public.md#Submission Format and Daily Limit", "data/knowledge/aicup-public.md#Final Report and Code Review"]}
+{"id": "ap-28", "category": "normal", "question": "what may cause the cancel of participation?", "gold": ["data/knowledge/aicup-public.md#Violations and Disqualification", "data/knowledge/aicup-public.md#Originality and Academic Ethics"]}
+{"id": "ap-29", "category": "normal", "question": "what is considered cheating or fraud?", "gold": ["data/knowledge/aicup-public.md#Violations and Disqualification", "data/knowledge/aicup-public.md#Originality and Academic Ethics"]}
+{"id": "ap-30", "category": "normal", "question": "give me the full timeline of this AI cup", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-31", "category": "normal", "question": "what is the price of first place?", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "ap-32", "category": "normal", "question": "what is the price of third place?", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "ap-33", "category": "normal", "question": "what is the price of 10th place?", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "ap-34", "category": "normal", "question": "where do I register it?", "gold": ["data/knowledge/aicup-public.md#Registration, Contact and Final Interpretation"]}
+{"id": "ap-35", "category": "normal", "question": "what should I add in the final report?", "gold": ["data/knowledge/aicup-public.md#Final Report and Code Review"]}
+{"id": "ap-36", "category": "normal", "question": "when is the deadline?", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates", "data/knowledge/aicup-public.md#Submission Format and Daily Limit", "data/knowledge/aicup-public.md#Private Leaderboard and Final Submission", "data/knowledge/aicup-public.md#Final Report and Code Review"]}
+{"id": "ap-37", "category": "normal", "question": "what is this project about?", "gold": ["data/knowledge/aicup-public.md#（開頭）", "data/knowledge/aicup-public.md#Competition Name and Organizers", "data/knowledge/aicup-public.md#Task: What Participants Must Build"]}
+{"id": "ap-38", "category": "normal", "question": "what model do you suggest me to use and why?", "gold": ["data/knowledge/aicup-public.md#Suggested Techniques and Goal"]}
+{"id": "ap-39", "category": "normal", "question": "where can I see the ranking result?", "gold": ["data/knowledge/aicup-public.md#Public Leaderboard", "data/knowledge/aicup-public.md#Private Leaderboard and Final Submission", "data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-40", "category": "reworded", "question": "who is holding this contest?", "gold": ["data/knowledge/aicup-public.md#Competition Name and Organizers"]}
+{"id": "ap-41", "category": "reworded", "question": "what kind of pictures do we get?", "gold": ["data/knowledge/aicup-public.md#Dataset: Images and Splits", "data/knowledge/aicup-public.md#Task: What Participants Must Build"]}
+{"id": "ap-42", "category": "reworded", "question": "can I ask my teacher to join my team?", "gold": ["data/knowledge/aicup-public.md#Advisors and Mentors"]}
+{"id": "ap-43", "category": "reworded", "question": "do I get any paper to prove I joined?", "gold": ["data/knowledge/aicup-public.md#Certificates"]}
+{"id": "ap-44", "category": "reworded", "question": "how much money can the winner get?", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "ap-45", "category": "reworded", "question": "who do I email if I have problem?", "gold": ["data/knowledge/aicup-public.md#Registration, Contact and Final Interpretation"]}
+{"id": "ap-46", "category": "reworded", "question": "when do they tell us who wins?", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-47", "category": "reworded", "question": "can two groups work together?", "gold": ["data/knowledge/aicup-public.md#Rule: Sharing Code and Discussion Between Teams", "data/knowledge/aicup-public.md#Team Rules and Accounts"]}
+{"id": "ap-48", "category": "reworded", "question": "can I join two groups at the same time?", "gold": ["data/knowledge/aicup-public.md#Team Rules and Accounts"]}
+{"id": "ap-49", "category": "reworded", "question": "when can I start to sign up?", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-58", "category": "normal", "question": "can I check my score on my own computer before uploading?", "gold": ["data/knowledge/aicup-public.md#Official Evaluation Kit"]}
+{"id": "ap-59", "category": "normal", "question": "if I use someone's method from a paper, what do I need to do?", "gold": ["data/knowledge/aicup-public.md#Originality and Academic Ethics"]}
+{"id": "ap-60", "category": "normal", "question": "what rank do I need to get a certificate?", "gold": ["data/knowledge/aicup-public.md#Certificates"]}
+{"id": "ap-61", "category": "normal", "question": "is it a must to have an advisor?", "gold": ["data/knowledge/aicup-public.md#Advisors and Mentors"]}
+{"id": "ap-62", "category": "normal", "question": "which university is related to this competition?", "gold": ["data/knowledge/aicup-public.md#Competition Name and Organizers"]}
+{"id": "ap-63", "category": "normal", "question": "is there a limit on how many times I can submit?", "gold": ["data/knowledge/aicup-public.md#Submission Format and Daily Limit"]}
+{"id": "ap-64", "category": "chinese", "question": "這個比賽要做什麼?", "gold": ["data/knowledge/aicup-public.md#Competition Name and Organizers", "data/knowledge/aicup-public.md#Task: What Participants Must Build"]}
+{"id": "ap-65", "category": "chinese", "question": "最後的分數怎麼算?", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Final Score Formula"]}
+{"id": "ap-66", "category": "chinese", "question": "一隊最多可以幾個人?", "gold": ["data/knowledge/aicup-public.md#Team Rules and Accounts"]}
+{"id": "ap-67", "category": "chinese", "question": "可以用 pretrained model 嗎?", "gold": ["data/knowledge/aicup-public.md#Rule: External Data and Pretrained Models Are Allowed"]}
+{"id": "ap-68", "category": "chinese", "question": "報名截止是什麼時候?", "gold": ["data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "ap-69", "category": "chinese", "question": "第一名獎金多少?", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "ap-70", "category": "chinese", "question": "上班族可以參加嗎?", "gold": ["data/knowledge/aicup-public.md#Eligibility: Student Teams and Social Teams"]}
+{"id": "ap-71", "category": "chinese", "question": "public leaderboard 跟 private leaderboard 差在哪?", "gold": ["data/knowledge/aicup-public.md#Public Leaderboard", "data/knowledge/aicup-public.md#Private Leaderboard and Final Submission"]}

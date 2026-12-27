@@ -24,7 +24,7 @@ MIN_QUIZ_SECTION_CHARS = 200  # sections shorter than this rarely support a real
 
 def cmd_index(args: argparse.Namespace) -> int:
     manifest = ingest.load_manifest(config.manifest_path(args.kb))
-    chunks = ingest.load_chunks(manifest)
+    chunks = ingest.load_chunks(manifest, config.source_root(args.kb))
     with index.connect(config.index_path(args.kb)) as conn:
         count = index.rebuild(conn, chunks)
     by_kind = Counter(c.chunking for c in chunks)
@@ -414,12 +414,12 @@ def _write_run(path: Path, meta: dict, records: list[dict]) -> None:
 
 
 def _aicup_retriever(conn_holder: list) -> Retriever:
-    path = config.index_path("aicup")
+    path = config.index_path(config.TUTOR_KB)
     if not path.exists():
-        raise SystemExit("No AI CUP index yet: run `index --kb aicup` and `embed --kb aicup` first.")
+        raise SystemExit(f"No AI CUP index yet: run `index --kb {config.TUTOR_KB}` and `embed --kb {config.TUTOR_KB}` first.")
     conn = index.connect(path)
     conn_holder.append(conn)
-    return Retriever(conn, kb="aicup")
+    return Retriever(conn, model=config.TUTOR_EMBEDDING_MODEL, kb=config.TUTOR_KB)
 
 
 def _print_tutor_reply(reply: tutor.TutorReply) -> None:
@@ -514,7 +514,7 @@ def cmd_eval_tutor(args: argparse.Namespace) -> int:
     # Eval turns are not the student's own record: without AI_TA_TUTOR_LOG they go next to the results file.
     log = tutorlog.TutorLog(None if os.environ.get("AI_TA_TUTOR_LOG") else out.with_name(out.stem + "-turns.jsonl"))
     meta = {"version": evaluate.git_version(), "ollama": llm.ollama_version(), "model": config.GENERATION_MODEL,
-            "embedding_model": config.EMBEDDING_MODEL, "k": tutor.K, "options": tutor.OPTIONS,
+            "embedding_model": config.TUTOR_EMBEDDING_MODEL, "k": tutor.K, "options": tutor.OPTIONS,
             "set": args.set, "questions": len(items), "log": str(log.path), "note": args.note or ""}
     _write_run(out, meta, [])
     retriever.search("暖機", k=1)
@@ -636,7 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_kb(p: argparse.ArgumentParser) -> None:
     p.add_argument("--kb", default="course", choices=config.KNOWLEDGE_BASES,
-                   help="knowledge base: course notes (default) or the AI CUP docs")
+                   help="knowledge base: course notes (default), the AI CUP docs, or notes on its public page")
 
 
 def _add_eval_options(p: argparse.ArgumentParser) -> None:

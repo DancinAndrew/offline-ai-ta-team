@@ -62,6 +62,7 @@ KB_QUERY_TEMPLATES = {
         ),
     },
 }
+KB_QUERY_TEMPLATES["aicup-public"] = KB_QUERY_TEMPLATES["aicup"]
 DOCUMENT_TEMPLATES = {
     "embeddinggemma-2:270m": "title: {title} | text: {text}",
 }

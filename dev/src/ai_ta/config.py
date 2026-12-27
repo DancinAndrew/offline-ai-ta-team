@@ -20,7 +20,10 @@ EVAL_DIR = REPO_ROOT / "dev" / "eval"
 
 # Knowledge bases (decision 0008 §2). "course" keeps the paths above; "aicup" reads the AI CUP 2026 docs, and
 # everything it produces (runs, eval sets, tutor logs from trials) stays in the git-ignored private folder.
-KNOWLEDGE_BASES = ("course", "aicup")
+# "aicup-public" holds notes on the public competition page, inside this repo, for people without those docs.
+KNOWLEDGE_BASES = ("course", "aicup", "aicup-public")
+# The knowledge base the tutor answers from.
+TUTOR_KB = os.environ.get("AI_TA_TUTOR_KB", "aicup")
 AICUP_PRIVATE_DIR = EVAL_DIR / "private" / "aicup"
 # The tutor's turn log is a graded deliverable and append-only; trials point this elsewhere (decision 0008 §4).
 TUTOR_LOG = Path(os.environ.get("AI_TA_TUTOR_LOG", LOG_DIR / "tutor" / "turns.jsonl"))
@@ -34,6 +37,11 @@ def index_path(kb: str = "course") -> Path:
     return INDEX_DB if kb == "course" else DATA_DIR / "index" / f"{kb}.sqlite"
 
 
+def source_root(kb: str = "course") -> Path:
+    """The folder a manifest's paths start from: the vault above this repo, or the repo for the public notes."""
+    return REPO_ROOT if kb == "aicup-public" else VAULT_ROOT
+
+
 def runs_dir(kb: str = "course") -> Path:
     """Where eval output goes: AI CUP runs restate NDA-covered material, so they never go to dev/eval/runs."""
     return EVAL_DIR / "runs" if kb == "course" else AICUP_PRIVATE_DIR / "runs"
@@ -45,6 +53,9 @@ GENERATION_MODEL = os.environ.get("AI_TA_MODEL", "qwen3.5:9b")
 EMBEDDING_MODELS = ("bge-m3", "qwen3-embedding:0.6b", "embeddinggemma-2:270m")
 EMBEDDING_MODEL = os.environ.get("AI_TA_EMBED_MODEL", "qwen3-embedding:0.6b")
 RETRIEVAL_METHOD = "vector"
+# The tutor may search with another model than the course notes: on the public AI CUP notes (English) bge-m3 found
+# more than the course's choice did (dev/eval/README.md). Unset, both use EMBEDDING_MODEL.
+TUTOR_EMBEDDING_MODEL = os.environ.get("AI_TA_TUTOR_EMBED_MODEL", EMBEDDING_MODEL)
 
 # Sampling temperature of the explanation step. All steps use 0 by default: at 0.3 the same question gave
 # different wording every run (EXPERIENCE.md, change 9). Settable for experiments; eval runs record the

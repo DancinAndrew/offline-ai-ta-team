@@ -22,6 +22,27 @@
 - 合計 dev 34 題、test 30 題。
 - 開發時只跑 dev。test 留到第 7 步跑一次：程式預設只載入 dev，要跑 test 必須加 `--allow-test`。
 
+## AI CUP 公開筆記的檢索題組
+
+`aicup-public.jsonl`（63 題）和 `aicup-public-followups.jsonl`（14 題追問）配合知識庫 `aicup-public`（`data/knowledge/aicup-public.md`），內容只來自官方比賽網頁，所以沒有 AICUP2026 資料夾的人也能重跑。欄位：`id`、`category`（或 `earlier`，前一題）、`question`、`gold`（段落 ID，命中任一個就算對）。
+
+2026-12-27 的結果（正確段落排在第 1 名／前 4 名）：
+
+| 嵌入模型 | 63 題 | 追問，照原句 | 追問，和前一題合在一起 | 追問，改寫後 |
+|---|---|---|---|---|
+| `bge-m3` | 52／61 | 7／13 | 10／13 | 12／14 |
+| `qwen3-embedding:0.6b` | 38／50 | 7／9 | 8／11 | 8／12 |
+
+- 改寫用 `qwen3.8:27b`，還沒用 `qwen3.5:9b` 測過。追問題是和功能一起寫的，只有 14 題，差 1–2 題沒有意義。
+- 筆記是英文，63 題裡 8 題是中文。這和 [0005](../../docs/decisions/0005-retrieval.md) 的中文課程筆記結果相反，所以課程的模型不變，只多了 `AI_TA_TUTOR_EMBED_MODEL` 可以單獨設定引導模式。
+
+```bash
+PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta index --kb aicup-public
+PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta embed --kb aicup-public --model bge-m3
+PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta eval-retrieval --kb aicup-public --set-file dev/eval/aicup-public.jsonl --models bge-m3 --k 4
+AI_TA_EMBED_MODEL=bge-m3 PYTHONPATH=dev/src ../.venv/bin/python dev/tools/followup_eval.py
+```
+
 ## 欄位（一行一題）
 
 | 欄位 | 意思 |

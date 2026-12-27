@@ -1,0 +1,14 @@
+{"id": "af-01", "earlier": ["一天可以上傳幾次？"], "question": "那整個比賽呢？什麼時候截止？", "gold": ["data/knowledge/aicup-public.md#Submission Format and Daily Limit", "data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "af-02", "earlier": ["最後的分數怎麼算？"], "question": "文字那一部分是用什麼量的？", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Root-Cause Text Score (F1_TEXT)"]}
+{"id": "af-03", "earlier": ["最後的分數怎麼算？"], "question": "另一部分呢？位置的那個", "gold": ["data/knowledge/aicup-public.md#Evaluation Metric: Defect Location Score (F1_TIoU)"]}
+{"id": "af-04", "earlier": ["第一名獎金多少？"], "question": "那第三名呢？", "gold": ["data/knowledge/aicup-public.md#Prizes"]}
+{"id": "af-05", "earlier": ["上班族可以參加嗎？"], "question": "他們拿得到獎金嗎？", "gold": ["data/knowledge/aicup-public.md#Eligibility: Student Teams and Social Teams", "data/knowledge/aicup-public.md#Prizes"]}
+{"id": "af-06", "earlier": ["一隊最多可以幾個人？"], "question": "報名之後還可以換嗎？", "gold": ["data/knowledge/aicup-public.md#Team Rules and Accounts"]}
+{"id": "af-07", "earlier": ["可以用 pretrained model 嗎？"], "question": "用了要寫在哪裡？", "gold": ["data/knowledge/aicup-public.md#Rule: External Data and Pretrained Models Are Allowed", "data/knowledge/aicup-public.md#Final Report and Code Review"]}
+{"id": "af-08", "earlier": ["Public Leaderboard 是做什麼的？"], "question": "那 private 的什麼時候公布？", "gold": ["data/knowledge/aicup-public.md#Private Leaderboard and Final Submission", "data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "af-09", "earlier": ["測試集什麼時候公布？"], "question": "可以自己幫它標註嗎？", "gold": ["data/knowledge/aicup-public.md#Rule: No Manual Labeling or Editing of Test Results (No Fixing Predictions by Hand)"]}
+{"id": "af-10", "earlier": ["可以找指導老師嗎？"], "question": "他可以一起當隊員嗎？", "gold": ["data/knowledge/aicup-public.md#Advisors and Mentors"]}
+{"id": "af-11", "earlier": ["比賽結束後要交什麼？"], "question": "什麼時候之前要交？", "gold": ["data/knowledge/aicup-public.md#Final Report and Code Review", "data/knowledge/aicup-public.md#Timeline and Important Dates"]}
+{"id": "af-12", "earlier": ["要偵測哪些瑕疵？"], "question": "它們是怎麼標的？", "gold": ["data/knowledge/aicup-public.md#Labels and Annotation Format"]}
+{"id": "af-13", "earlier": ["前幾名有證書？"], "question": "社會組也有嗎？", "gold": ["data/knowledge/aicup-public.md#Certificates", "data/knowledge/aicup-public.md#Eligibility: Student Teams and Social Teams"]}
+{"id": "af-14", "earlier": ["可以跟別隊討論嗎？"], "question": "那程式碼呢？", "gold": ["data/knowledge/aicup-public.md#Rule: Sharing Code and Discussion Between Teams"]}

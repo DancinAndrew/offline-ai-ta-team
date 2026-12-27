@@ -222,8 +222,9 @@ def launch(port: int = 7860, open_browser: bool = False) -> None:
     retriever = Retriever(conn)
     retriever._vectors()   # load the vectors now, so requests never read the index file
     tutor_retriever = None
-    if config.index_path("aicup").exists():   # never create an empty AI CUP index just by opening the page
-        tutor_retriever = Retriever(index.connect(config.index_path("aicup"), check_same_thread=False), kb="aicup")
+    if config.index_path(config.TUTOR_KB).exists():   # never create an empty AI CUP index just by opening the page
+        tutor_retriever = Retriever(index.connect(config.index_path(config.TUTOR_KB), check_same_thread=False),
+                                    model=config.TUTOR_EMBEDDING_MODEL, kb=config.TUTOR_KB)
         tutor_retriever._vectors()
     demo = build(retriever, tutor_retriever=tutor_retriever)
     demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=open_browser,

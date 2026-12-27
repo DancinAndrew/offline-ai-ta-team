@@ -1,0 +1,8 @@
+{
+  "description": "A public stand-in for the AI CUP documents: notes on the official competition page only. It lets someone without the private AICUP2026 folder run and test the tutor. Paths are relative to this repo.",
+  "include": [
+    "data/knowledge/aicup-public.md"
+  ],
+  "exclude_files": [],
+  "exclude_heading_keywords": []
+}
