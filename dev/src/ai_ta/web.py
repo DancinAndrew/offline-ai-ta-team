@@ -16,7 +16,7 @@ from urllib.parse import quote  # noqa: E402
 
 import gradio as gr  # noqa: E402
 
-from . import config, htmlpage, index, memory, review, tutor  # noqa: E402
+from . import config, htmlpage, images, index, llm, memory, review, tutor  # noqa: E402
 from .ingest import PageLink  # noqa: E402
 from .retrieve import Retriever  # noqa: E402
 from .textutil import clean_text  # noqa: E402
@@ -72,7 +72,7 @@ def sources_markdown(reply: tutor.TutorReply) -> str:
 
 
 def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | None = None,
-          tutor_log: TutorLog | None = None, tutor_chat=None) -> gr.Blocks:
+          tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None) -> gr.Blocks:
     sessions: dict[str, review.ReviewSession] = {}
     tutors: dict[str, tutor.TutorSession] = {}
 
@@ -80,7 +80,7 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         key = (request.session_hash if request else None) or "local"
         if key not in tutors:
             tutors[key] = tutor.TutorSession(tutor_retriever, source="web", session_id=key,
-                                             log=tutor_log or TutorLog(), chat=tutor_chat)
+                                             log=tutor_log or TutorLog(), chat=tutor_chat, can_see=tutor_can_see)
         return tutors[key]
 
     def tutor_ask(stage: str, idea: str, question: str, history: list, request: gr.Request):
@@ -119,6 +119,14 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         notice = session.new_question()
         return ([{"role": "assistant", "content": notice}], tier_status(session.tier), "",
                 gr.update(interactive=True))
+
+    def tutor_attach(paths: list[str] | None, request: gr.Request):
+        try:
+            tutor_for(request).attach(paths or [])
+        except (images.ImageError, llm.OllamaError) as exc:
+            gr.Warning(str(exc))
+            return None
+        return gr.skip()
 
     def tutor_remember(on: bool, request: gr.Request):
         tutor_for(request).remember = bool(on)
@@ -188,6 +196,8 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 page_view = gr.HTML(visible=False)
                 idea = gr.Textbox(label="我的想法（必填）", placeholder="先寫你自己的想法：你覺得是什麼、打算怎麼做、卡在哪裡", lines=2)
                 question = gr.Textbox(label="問題", placeholder="你想問的問題", lines=2)
+                with gr.Accordion(f"附圖片（選填，最多 {images.MAX_IMAGES} 張）", open=False):
+                    files = gr.File(show_label=False, file_count="multiple", file_types=list(images.TYPES), height=130)
                 with gr.Row():
                     ask = gr.Button("送出", variant="primary", interactive=False)
                     more = gr.Button("More hints")
@@ -210,6 +220,12 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 gr.on([ask.click, more.click, new.click], lambda: gr.update(value="", visible=False), None, page_view,
                       queue=False, api_visibility="private")
                 stage.change(tutor_stage, stage, None, queue=False)
+                # upload and clear, not change: emptying the box after a question must not count as removing the images
+                files.upload(tutor_attach, files, files, api_name="tutor_attach")
+                files.delete(tutor_attach, files, files, api_visibility="private")
+                files.clear(tutor_attach, files, files, api_visibility="private")
+                ask.click(lambda idea, question: None if (idea or "").strip() and (question or "").strip() else gr.skip(),
+                          [idea, question], files, api_visibility="private")
                 remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
                 forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
     # One request at a time: the session and the index are shared, and a double click waits its turn.

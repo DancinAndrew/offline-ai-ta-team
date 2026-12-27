@@ -60,6 +60,16 @@ def ollama_version(timeout: float = 5) -> str:
         return "unknown"
 
 
+def can_see(model: str = config.GENERATION_MODEL, timeout: float = 10) -> bool:
+    """Whether Ollama lists the model as able to read images."""
+    return "vision" in (_post("/api/show", {"model": model}, timeout).get("capabilities") or [])
+
+
+def without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The messages for the call log: an image is megabytes of text, so only the number of images is kept."""
+    return [{**m, "images": f"{len(m['images'])} image(s), not logged"} if m.get("images") else m for m in messages]
+
+
 def embed(texts: list[str], model: str, *, batch_size: int = 16, timeout: float = 600,
           truncate: bool | None = None) -> list[list[float]]:
     """truncate=False makes Ollama fail on input longer than the model's context instead of cutting it
@@ -101,7 +111,7 @@ def chat(
         output_tokens=data.get("eval_count"),
     )
     _log({"purpose": purpose, "model": model, "think": think, "options": options or {},
-          "format": fmt is not None, "messages": messages, "content": result.content,
+          "format": fmt is not None, "messages": without_images(messages), "content": result.content,
           "thinking": result.thinking, "wall_seconds": round(wall, 2),
           "prompt_tokens": result.prompt_tokens, "output_tokens": result.output_tokens})
     return result

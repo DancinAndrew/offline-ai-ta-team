@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.table import Table
 
-from . import config, evaluate, explain, index, ingest, learner, llm, practice, review, tutor, tutorlog
+from . import config, evaluate, explain, images, index, ingest, learner, llm, practice, review, tutor, tutorlog
 from .ingest import Chunk
 from .retrieve import Retriever
 
@@ -483,8 +483,9 @@ def cmd_tutor_ask(args: argparse.Namespace) -> int:
     conns: list = []
     session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage)
     try:
+        session.attach(args.image)
         _print_tutor_reply(session.ask(args.idea, args.question))
-    except tutor.IdeaRequired as exc:
+    except (tutor.IdeaRequired, images.ImageError) as exc:
         console.print(str(exc))
         return 2
     for _ in range(args.more):
@@ -602,6 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stage", default="task", choices=tutor.STAGES)
     p.add_argument("--idea", required=True, help="your own idea; required, as on the web page")
     p.add_argument("--more", type=int, default=0, help="press More hints this many times after the answer")
+    p.add_argument("--image", action="append", default=[], help="attach an image; repeat for several")
     p.set_defaults(func=cmd_tutor_ask)
 
     p = sub.add_parser("tutor-verify", help="recompute the hash chain of the tutor log")

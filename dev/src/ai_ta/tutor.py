@@ -23,7 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, llm, memory, outputcheck
+from . import config, explain, htmlpage, images, llm, memory, outputcheck
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -47,6 +47,9 @@ LAST_TIER = "已經是最後一層（第 3 層）。可以說說你試了什麼�
 NEW_THREAD = "已開始新的問題串，回到第 1 層。"
 IDEA_REQUIRED = "請先寫下你的想法，再送出問題。"
 NO_HINT_YET = "還沒有提示可以做成網頁。先填「我的想法」和問題送出，之後才能按 Show as a page。"
+CANNOT_SEE = "目前的模型（{model}）看不懂圖片，所以沒有附上。可以改用文字描述，或換一個支援圖片的模型。"
+IMAGE_NOTE = ("學生附了 {n} 張圖片：{names}。可以用圖片裡看得到的內容來引導，並說明那是從圖片看到的；"
+              "圖片不是文件段落，不用標編號。看不清楚就直接說，不要猜標註或答案。")
 PAGE_MISSING = "沒有完整的 ```html 區塊"
 PAGE_FAILED = "這次沒有做出可以顯示的網頁。上面的文字提示不變，可以再按一次 Show as a page。"
 
@@ -181,7 +184,7 @@ Chat = Callable[..., llm.ChatResult]
 class TutorSession:
     def __init__(self, retriever: Retriever | None, *, source: str = "cli", session_id: str | None = None,
                  log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
-                 remember: bool = False) -> None:
+                 remember: bool = False, can_see: Callable[[], bool] | None = None) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -193,6 +196,9 @@ class TutorSession:
         self.passages: list[Chunk] = []
         self.remember = remember
         self.past: list[Turn] = []       # finished questions, oldest first; used only while remember is on
+        self.attached: list[images.Attachment] = []   # waiting for the next question
+        self.images: list[images.Attachment] = []     # of the thread on screen
+        self.can_see = can_see or llm.can_see
         self.search_query = ""           # what the documents were searched for, when it was rewritten
 
     # -- state ---------------------------------------------------------------------------------------------
@@ -206,8 +212,19 @@ class TutorSession:
         self.tier = next_tier(self.tier, "new")
         self.past = (self.past + memory.finished(self.thread))[-memory.QUESTIONS:]
         self.thread, self.passages = [], []
+        self.attached, self.images = [], []
         self._log("new", "", "", "", [], None)
         return NEW_THREAD
+
+    def attach(self, paths: Sequence[str]) -> list[images.Attachment]:
+        """Images for the next question, replacing any that wait. Raises ImageError with a message for the student."""
+        self.attached = []
+        if paths:
+            loaded = images.load(paths)
+            if not self.can_see():
+                raise images.ImageError(CANNOT_SEE.format(model=config.GENERATION_MODEL))
+            self.attached = loaded
+        return self.attached
 
     def forget(self) -> None:
         """Clear memory: drop the finished questions. The question on screen stays."""
@@ -225,6 +242,8 @@ class TutorSession:
         if not question:
             raise ValueError("請輸入問題。")
         self.tier = next_tier(self.tier, "ask")
+        if self.attached:                # they stay with the thread, so More hints and a follow-up still see them
+            self.images, self.attached = self.attached, []
         started = time.perf_counter()
         self.passages = diverse(self.retriever.search(f"{self._standalone(question)}\n{idea}", k=POOL), K)
         reply = self._answer(idea, question, more=False)
@@ -299,12 +318,17 @@ class TutorSession:
         previous reply (and the instruction) word for word."""
         history = self.thread[:-1][-(HISTORY_TURNS - 1):]
         return [{"role": "system", "content": system_prompt(self.tier)},
-                {"role": "user", "content": self._user_prompt(history, idea, question)},
+                self._user_message(history, idea, question),
                 {"role": "assistant", "content": self.thread[-1].reply},
                 {"role": "user", "content": note}]
 
-    def _user_prompt(self, history: list[Turn], idea: str, question: str) -> str:
-        return user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
+    def _user_message(self, history: list[Turn], idea: str, question: str) -> dict[str, Any]:
+        text = user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
+        if not self.images:
+            return {"role": "user", "content": text}
+        names = "、".join(image.name for image in self.images)
+        return {"role": "user", "content": f"{text}\n\n{IMAGE_NOTE.format(n=len(self.images), names=names)}",
+                "images": [image.base64() for image in self.images]}
 
     def _answer(self, idea: str, question: str, more: bool) -> TutorReply:
         if more:
@@ -312,7 +336,7 @@ class TutorSession:
         else:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": system_prompt(self.tier)},
-                        {"role": "user", "content": self._user_prompt(history, idea, question)}]
+                        self._user_message(history, idea, question)]
         text = self._generate(messages)
         citation = explain.check_citations(text, len(self.passages))
         retried = False
@@ -342,6 +366,8 @@ class TutorSession:
         extras: dict[str, Any] = {}      # only what was used, so a line without it looks as it always did
         if event != "new" and self.remembered():
             extras["remembered"] = [turn.question for turn in self.remembered()]
+        if event != "new" and self.images:
+            extras["images"] = [image.record() for image in self.images]
         if event != "new" and self.search_query:
             extras["search_query"] = self.search_query
         return self.log.append(
