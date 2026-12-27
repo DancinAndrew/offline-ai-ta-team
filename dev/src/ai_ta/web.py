@@ -71,7 +71,7 @@ def sources_markdown(reply: tutor.TutorReply) -> str:
     return "\n\n".join(parts)
 
 
-def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | None = None,
+def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retriever | None = None,
           tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None,
           tutor_can_think=None, library: photos.PhotoLibrary | None = None) -> gr.Blocks:
     sessions: dict[str, review.ReviewSession] = {}
@@ -185,7 +185,7 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         return history, session.status()
 
     with gr.Blocks(title="AI TA 複習") as demo:
-        with gr.Tab("複習"):
+        with gr.Tab("複習", visible=retriever is not None):
             with gr.Row():
                 with gr.Column(scale=4):
                     chat = gr.Chatbot(latex_delimiters=LATEX, height=620, label="複習", group_consecutive_messages=False)
@@ -198,14 +198,15 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 with gr.Column(scale=1):
                     status = gr.Markdown(elem_classes="status")
 
-            demo.load(start, outputs=[chat, status])
+            if retriever is not None:
+                demo.load(start, outputs=[chat, status])
             for trigger in (box.submit, send.click):
                 trigger(add_message, [box, chat], [box, chat], queue=False).then(respond, chat, [chat, status])
             for button, name in zip(quick, QUICK):
                 button.click(lambda history, name=name: history + [{"role": "user", "content": name}], chat, chat,
                              queue=False).then(respond, chat, [chat, status])
 
-        with gr.Tab(TUTOR_TAB):
+        with gr.Tab(TUTOR_TAB, id="tutor") as tutor_tab:
             if tutor_retriever is None:
                 gr.Markdown(NO_AICUP_INDEX)
             else:
@@ -258,6 +259,8 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
                 think.input(tutor_think, think, think, queue=False, api_name="tutor_think")
                 forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
+    if retriever is None:
+        tutor_tab.parent.selected = "tutor"   # with the first tab hidden, Gradio would open none
     # One request at a time: the session and the index are shared, and a double click waits its turn.
     demo.queue(default_concurrency_limit=1)
     return demo
@@ -266,7 +269,12 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
 def launch(port: int = 7860, open_browser: bool = False) -> None:
     conn = index.connect(check_same_thread=False)
     retriever = Retriever(conn)
-    retriever._vectors()   # load the vectors now, so requests never read the index file
+    try:
+        retriever._vectors()   # load the vectors now, so requests never read the index file
+    except LookupError:
+        if not config.index_path(config.TUTOR_KB).exists():
+            raise
+        retriever = None       # no course notes on this machine: only the tutor tab is shown
     tutor_retriever = None
     if config.index_path(config.TUTOR_KB).exists():   # never create an empty AI CUP index just by opening the page
         tutor_retriever = Retriever(index.connect(config.index_path(config.TUTOR_KB), check_same_thread=False),
@@ -274,5 +282,5 @@ def launch(port: int = 7860, open_browser: bool = False) -> None:
         tutor_retriever._vectors()
     demo = build(retriever, tutor_retriever=tutor_retriever, library=photos.from_environment())
     demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=open_browser,
-                allowed_paths=slide_folders(retriever), footer_links=[], run_history=False,
+                allowed_paths=slide_folders(retriever) if retriever else [], footer_links=[], run_history=False,
                 theme=gr.themes.Default(font=FONTS), css=CSS)

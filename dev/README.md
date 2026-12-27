@@ -41,9 +41,28 @@ PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta review
 # 一段複習（本機網頁，只聽 127.0.0.1）：開 http://127.0.0.1:7860，或加 --open 自動開瀏覽器
 PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta web
 
+# AI CUP 引導模式。沒有 AICUP2026 資料夾時，可以用公開比賽網頁的筆記試用（只會顯示引導分頁）
+PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta index --kb aicup-public
+PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta embed --kb aicup-public
+AI_TA_TUTOR_KB=aicup-public PYTHONPATH=dev/src ../.venv/bin/python -m ai_ta web --open
+# 引導模式和 Claude 的回答並排成一頁（只能寫到 git 不追蹤的位置）
+../.venv/bin/python dev/tools/compare_page.py 題組.jsonl 引導模式結果.jsonl Claude回答.jsonl dev/eval/private/aicup/compare.html
+
 # 測試
 PYTHONPATH=dev/src ../.venv/bin/python -m unittest discover -s dev/tests
 ```
+
+## 引導模式的設定
+
+都是選用，不設定時行為不變。
+
+| 環境變數 | 作用 |
+|---|---|
+| `AI_TA_TUTOR_KB` | 引導模式用的知識庫，預設 `aicup`；`aicup-public` 是公開網頁的筆記 |
+| `AI_TA_TUTOR_EMBED_MODEL` | 引導模式的嵌入模型，預設和課程筆記相同；換了要先用 `embed --model` 算向量 |
+| `AI_TA_PHOTO_DIR` | 範例照片的資料夾；照片只顯示給學生，不會送給模型 |
+
+網頁上另外可以附圖片、按 Show as a page，並在「選項」勾選「記得前 4 題」和「顯示思考過程」（預設都關閉）。
 
 ## 執行時產生、只留本機的資料
 

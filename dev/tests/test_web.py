@@ -95,6 +95,28 @@ class TutorTabTest(unittest.TestCase):
         self.assertIn("index --kb aicup", config_text(demo))
         self.assertEqual(demo.title, "AI TA 複習")
 
+    def test_without_course_notes_only_the_tutor_tab_is_shown(self):
+        demo = web.build(None, tutor_retriever=FakeTutorRetriever([chunk()]), tutor_log=TutorLog(self.log_path),
+                         tutor_chat=fake_chat)
+        tabs = {b.label: b.visible for b in demo.blocks.values() if type(b).__name__ == "Tab"}
+        self.assertEqual(tabs, {"複習": False, web.TUTOR_TAB: True})
+        self.assertEqual([b.selected for b in demo.blocks.values() if type(b).__name__ == "Tabs"], ["tutor"])
+
+    def test_options_reach_the_session(self):
+        demo = web.build(FakeRetriever([chunk()]), tutor_retriever=FakeTutorRetriever([chunk()]),
+                         tutor_log=TutorLog(self.log_path), tutor_can_think=lambda: False,
+                         tutor_chat=lambda messages, **kw: llm.ChatResult(f"提示 [1] {len(messages[1]['content'])}", "", 0.01, 1, 1))
+        fn = {f.api_name: f.fn for f in demo.fns.values()}
+        self.assertFalse(fn["tutor_think"](True, self.request))        # the box goes back when the model cannot think
+        fn["tutor_remember"](True, self.request)
+        fn["tutor_ask"]("task", "想法", "第一題", [], self.request)
+        photo_view, thought_box, thinking = fn["tutor_extras"](self.request)
+        self.assertEqual((photo_view["visible"], thought_box["visible"], thinking), (False, False, ""))
+        fn["tutor_new"](self.request)
+        fn["tutor_ask"]("task", "想法", "那個呢？", [], self.request)
+        row = json.loads(self.log_path.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(row["extras"]["remembered"], ["第一題"])
+
     def test_idea_is_required(self):
         history, *_ = self.fn("tutor_ask")("task", "  ", "怎麼做？", [], self.request)
         self.assertEqual(history[-1]["content"], tutor.IDEA_REQUIRED)
