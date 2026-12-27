@@ -311,7 +311,7 @@ class TutorSession:
         page, logged = None, None
         for attempt in range(1, PAGE_ATTEMPTS + 1):
             reply = self._generate(messages, purpose="tutor-page", options=PAGE_OPTIONS)
-            page = htmlpage.extract(reply)
+            page = htmlpage.extract(photos.TAG.sub("", reply) if self.library else reply)
             shown = htmlpage.readable_text(page) if page else ""
             check = outputcheck.check(shown)
             if logged is None or (check.blocked and not logged.blocked):

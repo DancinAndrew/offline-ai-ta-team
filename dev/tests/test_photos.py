@@ -112,6 +112,13 @@ class SessionPhotosTest(unittest.TestCase):
         self.assertTrue(row["extras"]["photos"][0].endswith("/cup-2"))
         self.assertNotIn("[[", row["reply"])
 
+    def test_a_tag_on_a_page_is_not_shown(self):
+        s = tutor.TutorSession(None, log=TutorLog(Path(tempfile.mkdtemp()) / "t.jsonl"), library=photos.PhotoLibrary([dataset()]),
+                               chat=lambda *a, **k: llm.ChatResult("```html\n<p>看照片</p>[[photo: chip]]\n```", "", 0.01, 1, 1))
+        s.log._commit = "test"
+        s.thread = [tutor.Turn("想法", "問題", "提示", 1)]
+        self.assertEqual(s.page().page, "<p>看照片</p>")
+
     def test_without_a_library_the_prompt_is_unchanged(self):
         reply = self.ask(None, reply="提示 [1]")
         self.assertIsNone(reply.photos)
