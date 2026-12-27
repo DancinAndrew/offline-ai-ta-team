@@ -16,7 +16,7 @@ from urllib.parse import quote  # noqa: E402
 
 import gradio as gr  # noqa: E402
 
-from . import config, htmlpage, images, index, llm, memory, review, tutor  # noqa: E402
+from . import config, htmlpage, images, index, llm, memory, photos, review, tutor  # noqa: E402
 from .ingest import PageLink  # noqa: E402
 from .retrieve import Retriever  # noqa: E402
 from .textutil import clean_text  # noqa: E402
@@ -72,7 +72,8 @@ def sources_markdown(reply: tutor.TutorReply) -> str:
 
 
 def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | None = None,
-          tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None) -> gr.Blocks:
+          tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None,
+          library: photos.PhotoLibrary | None = None) -> gr.Blocks:
     sessions: dict[str, review.ReviewSession] = {}
     tutors: dict[str, tutor.TutorSession] = {}
 
@@ -80,7 +81,8 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         key = (request.session_hash if request else None) or "local"
         if key not in tutors:
             tutors[key] = tutor.TutorSession(tutor_retriever, source="web", session_id=key,
-                                             log=tutor_log or TutorLog(), chat=tutor_chat, can_see=tutor_can_see)
+                                             log=tutor_log or TutorLog(), chat=tutor_chat, can_see=tutor_can_see,
+                                             library=library)
         return tutors[key]
 
     def tutor_ask(stage: str, idea: str, question: str, history: list, request: gr.Request):
@@ -119,6 +121,13 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         notice = session.new_question()
         return ([{"role": "assistant", "content": notice}], tier_status(session.tier), "",
                 gr.update(interactive=True))
+
+    def tutor_extras(request: gr.Request):
+        """What belongs to the last hint but is not in its text: the example photos."""
+        reply = tutor_for(request).last_reply
+        chosen = reply.photos if reply else None
+        shown = bool(chosen and (chosen.photos or chosen.notes))
+        return gr.update(value=photos.figures(chosen) if shown else "", visible=shown)
 
     def tutor_attach(paths: list[str] | None, request: gr.Request):
         try:
@@ -193,6 +202,7 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                                         scale=1)
                     tier = gr.Markdown(tier_status(1), elem_classes="status")
                 tchat = gr.Chatbot(height=460, label=TUTOR_TAB, group_consecutive_messages=False, latex_delimiters=LATEX)
+                photo_view = gr.HTML(visible=False)
                 page_view = gr.HTML(visible=False)
                 idea = gr.Textbox(label="我的想法（必填）", placeholder="先寫你自己的想法：你覺得是什麼、打算怎麼做、卡在哪裡", lines=2)
                 question = gr.Textbox(label="問題", placeholder="你想問的問題", lines=2)
@@ -211,10 +221,13 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                     sources = gr.Markdown("（還沒有出處）")
                 # The send button stays off until the idea is filled in; tutor_ask checks again on the server.
                 idea.change(lambda text: gr.update(interactive=bool((text or "").strip())), idea, ask, queue=False)
+                extras = {"fn": tutor_extras, "inputs": None, "outputs": photo_view, "queue": False}
                 ask.click(tutor_ask, [stage, idea, question, tchat], [tchat, idea, question, tier, sources, more],
-                          api_name="tutor_ask")
-                more.click(tutor_more, tchat, [tchat, tier, sources, more], api_name="tutor_more")
-                new.click(tutor_new, None, [tchat, tier, sources, more], api_name="tutor_new")
+                          api_name="tutor_ask").then(**extras, api_name="tutor_extras")
+                more.click(tutor_more, tchat, [tchat, tier, sources, more],
+                           api_name="tutor_more").then(**extras, api_visibility="private")
+                new.click(tutor_new, None, [tchat, tier, sources, more],
+                          api_name="tutor_new").then(**extras, api_visibility="private")
                 page.click(tutor_page, tchat, [tchat, page_view], api_name="tutor_page")
                 # A page belongs to the hint it was made from, so it goes away when the next one is asked for.
                 gr.on([ask.click, more.click, new.click], lambda: gr.update(value="", visible=False), None, page_view,
@@ -242,7 +255,7 @@ def launch(port: int = 7860, open_browser: bool = False) -> None:
         tutor_retriever = Retriever(index.connect(config.index_path(config.TUTOR_KB), check_same_thread=False),
                                     model=config.TUTOR_EMBEDDING_MODEL, kb=config.TUTOR_KB)
         tutor_retriever._vectors()
-    demo = build(retriever, tutor_retriever=tutor_retriever)
+    demo = build(retriever, tutor_retriever=tutor_retriever, library=photos.from_environment())
     demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=open_browser,
                 allowed_paths=slide_folders(retriever), footer_links=[], run_history=False,
                 theme=gr.themes.Default(font=FONTS), css=CSS)

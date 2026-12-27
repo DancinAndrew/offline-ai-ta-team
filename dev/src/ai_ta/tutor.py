@@ -23,7 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, images, llm, memory, outputcheck
+from . import config, explain, htmlpage, images, llm, memory, outputcheck, photos
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -86,6 +86,7 @@ class TutorReply:
     citation_retry: bool = False
     seconds: float = 0.0
     called_model: bool = True
+    photos: photos.Selection | None = None   # example photos for the student; the model does not see them
 
     def sources(self) -> list[str]:
         return [f"[{n}] {c.location}（{c.file}）" for n, c in enumerate(self.passages, start=1)]
@@ -184,7 +185,8 @@ Chat = Callable[..., llm.ChatResult]
 class TutorSession:
     def __init__(self, retriever: Retriever | None, *, source: str = "cli", session_id: str | None = None,
                  log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
-                 remember: bool = False, can_see: Callable[[], bool] | None = None) -> None:
+                 remember: bool = False, can_see: Callable[[], bool] | None = None,
+                 library: photos.PhotoLibrary | None = None) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -199,6 +201,8 @@ class TutorSession:
         self.attached: list[images.Attachment] = []   # waiting for the next question
         self.images: list[images.Attachment] = []     # of the thread on screen
         self.can_see = can_see or llm.can_see
+        self.library = library
+        self.last_reply: TutorReply | None = None     # of the thread on screen
         self.search_query = ""           # what the documents were searched for, when it was rewritten
 
     # -- state ---------------------------------------------------------------------------------------------
@@ -213,6 +217,7 @@ class TutorSession:
         self.past = (self.past + memory.finished(self.thread))[-memory.QUESTIONS:]
         self.thread, self.passages = [], []
         self.attached, self.images = [], []
+        self.last_reply = None
         self._log("new", "", "", "", [], None)
         return NEW_THREAD
 
@@ -248,8 +253,9 @@ class TutorSession:
         self.passages = diverse(self.retriever.search(f"{self._standalone(question)}\n{idea}", k=POOL), K)
         reply = self._answer(idea, question, more=False)
         reply.seconds = time.perf_counter() - started
+        self.last_reply = reply
         self.thread.append(Turn(idea, question, reply.text, self.tier))
-        self._log("ask", idea, question, reply.text, reply.passages, reply.check)
+        self._log("ask", idea, question, reply.text, reply.passages, reply.check, reply)
         return reply
 
     def more(self) -> TutorReply:
@@ -263,8 +269,9 @@ class TutorSession:
         started = time.perf_counter()
         reply = self._answer(last.idea, last.question, more=True)
         reply.seconds = time.perf_counter() - started
+        self.last_reply = reply
         self.thread.append(Turn(last.idea, last.question, reply.text, self.tier))
-        self._log("more", last.idea, last.question, reply.text, reply.passages, reply.check)
+        self._log("more", last.idea, last.question, reply.text, reply.passages, reply.check, reply)
         return reply
 
     def _standalone(self, question: str) -> str:
@@ -317,10 +324,17 @@ class TutorSession:
         and the request is the user's turn. Pasted into one user message instead, the 9B model repeated the
         previous reply (and the instruction) word for word."""
         history = self.thread[:-1][-(HISTORY_TURNS - 1):]
-        return [{"role": "system", "content": system_prompt(self.tier)},
+        return [{"role": "system", "content": self._system_prompt()},
                 self._user_message(history, idea, question),
                 {"role": "assistant", "content": self.thread[-1].reply},
                 {"role": "user", "content": note}]
+
+    def _system_prompt(self) -> str:
+        """The tier's fixed prompt; with a photo folder that has labels, the rule for asking for one comes last."""
+        if self.library is None or not self.library.labels:
+            return system_prompt(self.tier)
+        rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels))
+        return f"{system_prompt(self.tier)}\n\n{rule}"
 
     def _user_message(self, history: list[Turn], idea: str, question: str) -> dict[str, Any]:
         text = user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
@@ -335,7 +349,7 @@ class TutorSession:
             messages = self._follow_up(idea, question, more_note(self.tier))
         else:
             history = self.thread[-HISTORY_TURNS:]
-            messages = [{"role": "system", "content": system_prompt(self.tier)},
+            messages = [{"role": "system", "content": self._system_prompt()},
                         self._user_message(history, idea, question)]
         text = self._generate(messages)
         citation = explain.check_citations(text, len(self.passages))
@@ -354,20 +368,24 @@ class TutorSession:
 
         checked = outputcheck.enforce(text, rewrite)
         final_citations = explain.check_citations(checked.reply, len(self.passages))
-        return TutorReply(checked.reply, self.tier, "more" if more else "ask", list(self.passages), checked,
-                          not final_citations.invalid, retried)
+        shown = self.library.select(question, checked.reply) if self.library else None
+        text = photos.strip_tags(checked.reply) if self.library else checked.reply
+        return TutorReply(text, self.tier, "more" if more else "ask", list(self.passages), checked,
+                          not final_citations.invalid, retried, photos=shown)
 
     def _generate(self, messages: list[dict[str, str]], purpose: str = "tutor",
                   options: dict[str, Any] = OPTIONS) -> str:
         return self.chat(messages, think=False, options=options, purpose=purpose).content.strip()
 
     def _log(self, event: str, idea: str, question: str, reply: str, passages: list[Chunk],
-             check: outputcheck.Enforced | None) -> dict[str, Any]:
+             check: outputcheck.Enforced | None, shown: TutorReply | None = None) -> dict[str, Any]:
         extras: dict[str, Any] = {}      # only what was used, so a line without it looks as it always did
         if event != "new" and self.remembered():
             extras["remembered"] = [turn.question for turn in self.remembered()]
         if event != "new" and self.images:
             extras["images"] = [image.record() for image in self.images]
+        if shown and shown.photos and shown.photos.photos:
+            extras["photos"] = [f"{p.variant}/{p.name}".lstrip("/") for p in shown.photos.photos]
         if event != "new" and self.search_query:
             extras["search_query"] = self.search_query
         return self.log.append(
