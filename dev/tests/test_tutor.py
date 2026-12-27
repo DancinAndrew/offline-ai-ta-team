@@ -226,9 +226,9 @@ class PageTest(SessionCase):
         self.assertIn("<p>方向 [1]</p>", reply.page)
         self.assertEqual((reply.tier, s.tier, reply.attempts), (1, 1, 1))
         messages = chat.calls[1]
-        self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
-        self.assertEqual(messages[2]["content"], "第一層 [1]")
-        self.assertIn("第 1 層", messages[3]["content"])
+        self.assertEqual([m["role"] for m in messages], ["user"])
+        self.assertIn("第一層 [1]", messages[0]["content"])
+        self.assertNotIn("s1 的內容", messages[0]["content"])     # no passages: a page cannot show what the hint left out
 
     def test_the_page_stays_out_of_the_thread(self):
         s, chat = self.session("第一層 [1]", html_reply("<p>圖</p>"), "第二層 [2]")
@@ -321,7 +321,8 @@ class ThinkingTest(SessionCase):
     def test_thinking_that_never_answers_is_asked_again_without_it(self):
         s = self.session(("", "想個不停"), ("提示 [1]", ""), think=True)
         reply = s.ask("想法", "問題")
-        self.assertEqual((reply.text, reply.thinking), ("提示 [1]", ""))
+        self.assertEqual(reply.text, "提示 [1]")
+        self.assertEqual(reply.thinking, f"{tutor.THINKING_CUT}\n\n想個不停")      # shown, and marked as unfinished
         self.assertEqual([c["think"] for c in self.calls], [True, False])
 
 

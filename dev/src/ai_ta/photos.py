@@ -29,7 +29,8 @@ SHOWN_SIDE = 900
 TYPES = {"." + t for t in ("png", "jpg", "jpeg", "webp", "bmp")}
 PLAIN_FOLDERS = {"image", "images"}
 LABEL_FOLDERS = ("label", "labels")
-TAG = re.compile(r"\[\[\s*photo\s*[:：]?\s*([^\[\]\n]*?)\s*\]\]", re.IGNORECASE)
+# With any backticks around it: the 9B model sometimes writes the tag as code, and would leave them behind.
+TAG = re.compile(r"`*\[\[\s*photo\s*[:：]?\s*([^\[\]\n]*?)\s*\]\]`*", re.IGNORECASE)
 _WORD = re.compile(r"[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*")
 
 

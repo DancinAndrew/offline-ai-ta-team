@@ -70,6 +70,7 @@ class PhotoLibraryTest(unittest.TestCase):
 
     def test_tags_are_taken_out_of_the_text(self):
         self.assertEqual(photos.strip_tags("看這裡。\n\n[[photo: chip]]\n\n你看到什麼？"), "看這裡。\n\n你看到什麼？")
+        self.assertEqual(photos.strip_tags("看這裡。\n`[[photo: chip]]`"), "看這裡。")   # written as code
         self.assertEqual(photos.strip_tags("沒有標記 [1]"), "沒有標記 [1]")
 
     def test_figures_carry_the_data_and_no_path(self):

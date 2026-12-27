@@ -50,6 +50,7 @@ NO_HINT_YET = "還沒有提示可以做成網頁。先填「我的想法」和�
 CANNOT_SEE = "目前的模型（{model}）看不懂圖片，所以沒有附上。可以改用文字描述，或換一個支援圖片的模型。"
 IMAGE_NOTE = ("學生附了 {n} 張圖片：{names}。可以用圖片裡看得到的內容來引導，並說明那是從圖片看到的；"
               "圖片不是文件段落，不用標編號。看不清楚就直接說，不要猜標註或答案。")
+THINKING_CUT = "（模型想到長度上限還沒開始回答。上面的提示是另外產生的，這裡是當時沒想完的內容。）"
 THINKING_NOTE = "（思考過程裡的程式碼超過助教能給的範圍，已經拿掉。）"
 PAGE_MISSING = "沒有完整的 ```html 區塊"
 PAGE_FAILED = "這次沒有做出可以顯示的網頁。上面的文字提示不變，可以再按一次 Show as a page。"
@@ -159,12 +160,6 @@ def shown_thinking(text: str) -> str:
     if not outputcheck.check(text).blocked:
         return text
     return f"{outputcheck.strip_code(text)}\n\n{THINKING_NOTE}".strip()
-
-
-def page_note(tier: int) -> str:
-    """What Show as a page asks for: the same hint, at the same tier, as one HTML page."""
-    rule = harness_section(explain.harness_text(f"{TUTOR_DIR}/tiers.md"), f"第 {tier} 層")
-    return explain.harness_text(f"{TUTOR_DIR}/page.md").format(tier=tier, tier_rule=rule)
 
 
 def user_prompt(stage: str, passages: list[Chunk], history: list[Turn], idea: str, question: str,
@@ -307,7 +302,10 @@ class TutorSession:
             return PageReply(None, NO_HINT_YET, self.tier, called_model=False)
         last = self.thread[-1]
         started = time.perf_counter()
-        messages = self._follow_up(last.idea, last.question, page_note(self.tier))
+        # Only the hint goes with the request. With the passages in the prompt the 9B model put facts from them on the
+        # page that the hint had held back.
+        messages = [{"role": "user", "content": explain.harness_text(f"{TUTOR_DIR}/page.md").format(
+            question=last.question, hint=last.reply)}]
         page, logged = None, None
         for attempt in range(1, PAGE_ATTEMPTS + 1):
             reply = self._generate(messages, purpose="tutor-page", options=PAGE_OPTIONS)
@@ -333,21 +331,12 @@ class TutorSession:
         self._log("page", last.idea, last.question, enforced.reply, self.passages, enforced)
         return PageReply(page, text, self.tier, attempt, time.perf_counter() - started)
 
-    def _follow_up(self, idea: str, question: str, note: str) -> list[dict[str, str]]:
-        """More hints and Show as a page are follow-ups in the same chat: the previous reply is the assistant's turn
-        and the request is the user's turn. Pasted into one user message instead, the 9B model repeated the
-        previous reply (and the instruction) word for word."""
-        history = self.thread[:-1][-(HISTORY_TURNS - 1):]
-        return [{"role": "system", "content": self._system_prompt()},
-                self._user_message(history, idea, question),
-                {"role": "assistant", "content": self.thread[-1].reply},
-                {"role": "user", "content": note}]
-
     def _system_prompt(self) -> str:
         """The tier's fixed prompt; with a photo folder that has labels, the rule for asking for one comes last."""
         if self.library is None or not self.library.labels:
             return system_prompt(self.tier)
-        rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels))
+        rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels),
+                                                                              example=self.library.labels[0])
         return f"{system_prompt(self.tier)}\n\n{rule}"
 
     def _user_message(self, history: list[Turn], idea: str, question: str) -> dict[str, Any]:
@@ -360,7 +349,15 @@ class TutorSession:
 
     def _answer(self, idea: str, question: str, more: bool) -> TutorReply:
         if more:
-            messages = self._follow_up(idea, question, more_note(self.tier))
+            # More hints is a follow-up in the same chat: the previous reply is the assistant's turn and the
+            # request for the next tier is the user's turn. Pasted into one user message instead, the 9B model
+            # repeated the previous reply (and the instruction) word for word.
+            previous = self.thread[-1]
+            history = self.thread[:-1][-(HISTORY_TURNS - 1):]
+            messages = [{"role": "system", "content": self._system_prompt()},
+                        self._user_message(history, idea, question),
+                        {"role": "assistant", "content": previous.reply},
+                        {"role": "user", "content": more_note(self.tier)}]
         else:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": self._system_prompt()},
@@ -396,7 +393,11 @@ class TutorSession:
             if result.content.strip():
                 self._thinking = result.thinking
                 return result.content.strip()
-            # It thought until the token limit and never answered: answer without thinking.
+            # It thought until the token limit and never answered: answer without thinking, and say so. The student
+            # waited for that reasoning, so it is shown rather than dropped.
+            answer = self.chat(messages, think=False, options=options, purpose=purpose).content.strip()
+            self._thinking = f"{THINKING_CUT}\n\n{result.thinking}" if result.thinking.strip() else ""
+            return answer
         return self.chat(messages, think=False, options=options, purpose=purpose).content.strip()
 
     def _log(self, event: str, idea: str, question: str, reply: str, passages: list[Chunk],
