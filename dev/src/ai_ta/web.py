@@ -16,7 +16,7 @@ from urllib.parse import quote  # noqa: E402
 
 import gradio as gr  # noqa: E402
 
-from . import config, htmlpage, index, review, tutor  # noqa: E402
+from . import config, htmlpage, index, memory, review, tutor  # noqa: E402
 from .ingest import PageLink  # noqa: E402
 from .retrieve import Retriever  # noqa: E402
 from .textutil import clean_text  # noqa: E402
@@ -120,6 +120,13 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         return ([{"role": "assistant", "content": notice}], tier_status(session.tier), "",
                 gr.update(interactive=True))
 
+    def tutor_remember(on: bool, request: gr.Request):
+        tutor_for(request).remember = bool(on)
+
+    def tutor_forget(request: gr.Request):
+        tutor_for(request).forget()
+        gr.Info("已清除之前的問題。畫面上的問題還在。")
+
     def tutor_stage(stage: str, request: gr.Request):
         tutor_for(request).set_stage(stage)
 
@@ -186,6 +193,10 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                     more = gr.Button("More hints")
                     page = gr.Button("Show as a page")
                     new = gr.Button("New question")
+                with gr.Accordion("選項", open=False):
+                    with gr.Row():
+                        remember = gr.Checkbox(False, label=f"記得前 {memory.QUESTIONS} 題（可以接著追問）", scale=3)
+                        forget = gr.Button("清除記憶", size="sm", scale=1)
                 with gr.Accordion("出處原文", open=False):
                     sources = gr.Markdown("（還沒有出處）")
                 # The send button stays off until the idea is filled in; tutor_ask checks again on the server.
@@ -199,6 +210,8 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 gr.on([ask.click, more.click, new.click], lambda: gr.update(value="", visible=False), None, page_view,
                       queue=False, api_visibility="private")
                 stage.change(tutor_stage, stage, None, queue=False)
+                remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
+                forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
     # One request at a time: the session and the index are shared, and a double click waits its turn.
     demo.queue(default_concurrency_limit=1)
     return demo

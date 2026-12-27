@@ -3,7 +3,8 @@
 Every event (a question, More hints, Show as a page, New question) is one JSON line. ``hash`` is SHA-256 of ``prev_hash``
 followed by the line without its ``hash`` field (keys sorted, ensure_ascii=False, compact separators); the
 first line's ``prev_hash`` is 64 zeros. There is no function to change or delete a line. ``verify`` recomputes
-the chain. Known limit: someone who recomputes the whole chain after an edit is not caught, so the report
+the chain. A line has an ``extras`` field only when an optional feature was used (memory, images, photos, thinking);
+it is hashed like the rest. Known limit: someone who recomputes the whole chain after an edit is not caught, so the report
 records the last hash at hand-in.
 
 The path is ``AI_TA_TUTOR_LOG`` when set (read when a log is opened, so tests and trial runs can point it at
@@ -79,6 +80,8 @@ class TutorLog:
                 record = {name: fields.get(name) for name in FIELDS if name not in ("hash",)}
                 record.update(seq=seq + 1, time=datetime.now(TAIPEI).isoformat(timespec="seconds"),
                               harness_commit=fields.get("harness_commit") or self.harness_commit(), prev_hash=prev)
+                if fields.get("extras"):
+                    record["extras"] = fields["extras"]
                 record["hash"] = line_hash(prev, record)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 f.flush()

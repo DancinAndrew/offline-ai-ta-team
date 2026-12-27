@@ -10,6 +10,8 @@ The program owns the rules; the prompt only sets the tone:
 - Every reply passes ``outputcheck.enforce`` before the student sees it.
 - Show as a page draws the last hint again as an HTML page (htmlpage). It adds no hint: the tier stays, the page
   passes the same Output Check, and it is not part of the thread the model sees later.
+- Memory across questions (memory.py) is off unless ``remember`` is set. New question always ends the thread; with
+  memory on, the last few finished questions still explain what a follow-up refers to.
 - Every event is written to the hash-chained log (tutorlog).
 """
 
@@ -17,11 +19,11 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, llm, outputcheck
+from . import config, explain, htmlpage, llm, memory, outputcheck
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -150,9 +152,13 @@ def page_note(tier: int) -> str:
     return explain.harness_text(f"{TUTOR_DIR}/page.md").format(tier=tier, tier_rule=rule)
 
 
-def user_prompt(stage: str, passages: list[Chunk], history: list[Turn], idea: str, question: str) -> str:
-    """Passages, then the recent turns of this thread, then the idea and the question (decision 0008 §3)."""
+def user_prompt(stage: str, passages: list[Chunk], history: list[Turn], idea: str, question: str,
+                remembered: Sequence[Turn] = ()) -> str:
+    """Passages, then the recent turns of this thread, then the idea and the question (decision 0008 §3).
+    Questions remembered from before this thread, if any, come right after the passages."""
     parts = [f"文件段落：\n\n{passages_block(passages)}"]
+    if remembered:
+        parts.append(memory.block(remembered))
     if history:
         lines = []
         for turn in history:
@@ -174,7 +180,8 @@ Chat = Callable[..., llm.ChatResult]
 
 class TutorSession:
     def __init__(self, retriever: Retriever | None, *, source: str = "cli", session_id: str | None = None,
-                 log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task") -> None:
+                 log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
+                 remember: bool = False) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -184,6 +191,9 @@ class TutorSession:
         self.tier = 1
         self.thread: list[Turn] = []
         self.passages: list[Chunk] = []
+        self.remember = remember
+        self.past: list[Turn] = []       # finished questions, oldest first; used only while remember is on
+        self.search_query = ""           # what the documents were searched for, when it was rewritten
 
     # -- state ---------------------------------------------------------------------------------------------
 
@@ -194,9 +204,17 @@ class TutorSession:
 
     def new_question(self) -> str:
         self.tier = next_tier(self.tier, "new")
+        self.past = (self.past + memory.finished(self.thread))[-memory.QUESTIONS:]
         self.thread, self.passages = [], []
         self._log("new", "", "", "", [], None)
         return NEW_THREAD
+
+    def forget(self) -> None:
+        """Clear memory: drop the finished questions. The question on screen stays."""
+        self.past = []
+
+    def remembered(self) -> list[Turn]:
+        return self.past if self.remember else []
 
     # -- answering -----------------------------------------------------------------------------------------
 
@@ -208,7 +226,7 @@ class TutorSession:
             raise ValueError("請輸入問題。")
         self.tier = next_tier(self.tier, "ask")
         started = time.perf_counter()
-        self.passages = diverse(self.retriever.search(f"{question}\n{idea}", k=POOL), K)
+        self.passages = diverse(self.retriever.search(f"{self._standalone(question)}\n{idea}", k=POOL), K)
         reply = self._answer(idea, question, more=False)
         reply.seconds = time.perf_counter() - started
         self.thread.append(Turn(idea, question, reply.text, self.tier))
@@ -229,6 +247,19 @@ class TutorSession:
         self.thread.append(Turn(last.idea, last.question, reply.text, self.tier))
         self._log("more", last.idea, last.question, reply.text, reply.passages, reply.check)
         return reply
+
+    def _standalone(self, question: str) -> str:
+        """The question to search with. With memory on, a follow-up is first rewritten to stand alone."""
+        self.search_query = ""
+        if not self.remember:
+            return question
+        earlier = [turn.question for turn in self.past + memory.finished(self.thread) if turn.question != question]
+        found = memory.standalone(
+            earlier[-memory.QUESTIONS:], question, explain.harness_text(f"{TUTOR_DIR}/rewrite.md"),
+            lambda prompt: self._generate([{"role": "user", "content": prompt}], purpose="tutor-query",
+                                          options={**OPTIONS, "num_predict": memory.REWRITE_TOKENS}))
+        self.search_query = found if found != question else ""
+        return found
 
     def page(self) -> PageReply:
         """The last hint as an HTML page. The tier and the thread stay as they are."""
@@ -268,9 +299,12 @@ class TutorSession:
         previous reply (and the instruction) word for word."""
         history = self.thread[:-1][-(HISTORY_TURNS - 1):]
         return [{"role": "system", "content": system_prompt(self.tier)},
-                {"role": "user", "content": user_prompt(self.stage, self.passages, history, idea, question)},
+                {"role": "user", "content": self._user_prompt(history, idea, question)},
                 {"role": "assistant", "content": self.thread[-1].reply},
                 {"role": "user", "content": note}]
+
+    def _user_prompt(self, history: list[Turn], idea: str, question: str) -> str:
+        return user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
 
     def _answer(self, idea: str, question: str, more: bool) -> TutorReply:
         if more:
@@ -278,7 +312,7 @@ class TutorSession:
         else:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": system_prompt(self.tier)},
-                        {"role": "user", "content": user_prompt(self.stage, self.passages, history, idea, question)}]
+                        {"role": "user", "content": self._user_prompt(history, idea, question)}]
         text = self._generate(messages)
         citation = explain.check_citations(text, len(self.passages))
         retried = False
@@ -305,9 +339,14 @@ class TutorSession:
 
     def _log(self, event: str, idea: str, question: str, reply: str, passages: list[Chunk],
              check: outputcheck.Enforced | None) -> dict[str, Any]:
+        extras: dict[str, Any] = {}      # only what was used, so a line without it looks as it always did
+        if event != "new" and self.remembered():
+            extras["remembered"] = [turn.question for turn in self.remembered()]
+        if event != "new" and self.search_query:
+            extras["search_query"] = self.search_query
         return self.log.append(
             source=self.source, session_id=self.session_id, stage=self.stage, tier=self.tier, event=event,
             idea=idea, question=question, reply=reply,
             passages=[{"n": n, "chunk_id": c.chunk_id, "file": c.file, "location": c.location}
                       for n, c in enumerate(passages, start=1)],
-            check=check.record() if check else None, model=config.GENERATION_MODEL)
+            check=check.record() if check else None, model=config.GENERATION_MODEL, extras=extras)

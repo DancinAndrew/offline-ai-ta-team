@@ -440,7 +440,8 @@ def _print_tutor_reply(reply: tutor.TutorReply) -> None:
 def cmd_tutor(args: argparse.Namespace) -> int:
     """The AI CUP tutor in the terminal: your idea first, then the question (decision 0008 §4)."""
     conns: list = []
-    session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage)
+    session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage,
+                                 remember=args.remember)
     console.print(f"AI CUP 引導模式，階段：{tutor.STAGE_NAMES[session.stage]}。指令：/stage <名稱>、/more、/new、/quit"
                   f"（階段：{'、'.join(tutor.STAGES)}）")
     while True:
@@ -593,6 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("tutor", help="AI CUP tutor in the terminal: your idea, then the question; /more /new /stage /quit")
     p.add_argument("--stage", default="task", choices=tutor.STAGES)
+    p.add_argument("--remember", action="store_true", help="keep the last finished questions, so a follow-up is understood")
     p.set_defaults(func=cmd_tutor)
 
     p = sub.add_parser("tutor-ask", help="one AI CUP tutor question, then --more N presses of More hints")
