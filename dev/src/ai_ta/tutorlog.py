@@ -1,6 +1,6 @@
 """Append-only, hash-chained log of tutor turns (decision 0008 §4). A graded deliverable for stage 2.
 
-Every event (a question, More hints, New question) is one JSON line. ``hash`` is SHA-256 of ``prev_hash``
+Every event (a question, More hints, Show as a page, New question) is one JSON line. ``hash`` is SHA-256 of ``prev_hash``
 followed by the line without its ``hash`` field (keys sorted, ensure_ascii=False, compact separators); the
 first line's ``prev_hash`` is 64 zeros. There is no function to change or delete a line. ``verify`` recomputes
 the chain. Known limit: someone who recomputes the whole chain after an edit is not caught, so the report

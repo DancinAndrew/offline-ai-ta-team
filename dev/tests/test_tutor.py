@@ -40,7 +40,7 @@ class FakeChat:
 LONG_CODE = "```python\n" + "".join(f"a{i} = {i}\n" for i in range(14)) + "```"
 
 
-class TutorTest(unittest.TestCase):
+class SessionCase(unittest.TestCase):
     def setUp(self):
         self.log_path = Path(tempfile.mkdtemp()) / "turns.jsonl"
         self.log = TutorLog(self.log_path)
@@ -53,6 +53,8 @@ class TutorTest(unittest.TestCase):
     def rows(self):
         return [json.loads(l) for l in self.log_path.read_text(encoding="utf-8").splitlines()]
 
+
+class TutorTest(SessionCase):
     def test_next_tier_interface(self):
         self.assertEqual(tutor.next_tier(1, "ask"), 1)
         self.assertEqual(tutor.next_tier(2, "ask"), 2)
@@ -208,6 +210,83 @@ class TutorTest(unittest.TestCase):
         self.assertIn("含有完整的函式", prompt)
         self.assertIn("第 2 層", prompt)
         self.assertNotIn("{", prompt)
+
+
+def html_reply(body: str) -> str:
+    return f"```html\n<!DOCTYPE html><html><body>{body}</body></html>\n```"
+
+
+class PageTest(SessionCase):
+    """Show as a page: the last hint as an HTML page, at the same tier and under the same Output Check."""
+
+    def test_the_page_shows_the_last_hint_without_raising_the_tier(self):
+        s, chat = self.session("第一層 [1]", html_reply("<p>方向 [1]</p>"))
+        s.ask("我想先看資料", "下一步？")
+        reply = s.page()
+        self.assertIn("<p>方向 [1]</p>", reply.page)
+        self.assertEqual((reply.tier, s.tier, reply.attempts), (1, 1, 1))
+        messages = chat.calls[1]
+        self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant", "user"])
+        self.assertEqual(messages[2]["content"], "第一層 [1]")
+        self.assertIn("第 1 層", messages[3]["content"])
+
+    def test_the_page_stays_out_of_the_thread(self):
+        s, chat = self.session("第一層 [1]", html_reply("<p>圖</p>"), "第二層 [2]")
+        s.ask("想法", "問題")
+        s.page()
+        self.assertEqual(len(s.thread), 1)
+        self.assertEqual(s.more().tier, 2)
+        self.assertNotIn("<p>圖</p>", json.dumps(chat.calls[2], ensure_ascii=False))
+
+    def test_before_any_question_there_is_nothing_to_show(self):
+        s, chat = self.session()
+        reply = s.page()
+        self.assertEqual((reply.page, reply.text, reply.called_model), (None, tutor.NO_HINT_YET, False))
+        self.assertEqual(chat.calls, [])
+        self.assertFalse(self.log_path.exists())
+
+    def test_a_reply_without_a_page_is_retried_with_the_reason(self):
+        s, chat = self.session("第一層 [1]", "只有文字", html_reply("<p>圖</p>"))
+        s.ask("想法", "問題")
+        reply = s.page()
+        self.assertIn("<p>圖</p>", reply.page)
+        self.assertEqual(reply.attempts, 2)
+        self.assertEqual(chat.calls[2][-2]["content"], "只有文字")       # at temperature 0 the same request would
+        self.assertIn(tutor.PAGE_MISSING, chat.calls[2][-1]["content"])   # give the same reply, so say what is wrong
+
+    def test_a_page_with_too_much_code_is_retried_then_held_back(self):
+        code = html_reply("<pre>" + "\n".join(f"a{i} = {i}" for i in range(14)) + "</pre>")
+        s, chat = self.session("第一層 [1]", code, code)
+        s.ask("想法", "問題")
+        reply = s.page()
+        self.assertEqual((reply.page, reply.text), (None, tutor.PAGE_FAILED))
+        self.assertIn("超過 10 行", chat.calls[2][-1]["content"])
+        row = self.rows()[-1]
+        self.assertEqual((row["check"]["blocked"], row["check"]["code_lines"], row["check"]["fallback"]), (True, 14, True))
+        self.assertNotIn("a13", row["reply"])                              # the log holds what the student saw
+
+    def test_a_block_on_the_second_try_is_logged_too(self):
+        code = html_reply("<pre>" + "\n".join(f"a{i} = {i}" for i in range(14)) + "</pre>")
+        s, _ = self.session("第一層 [1]", "只有文字", code)
+        s.ask("想法", "問題")
+        self.assertIsNone(s.page().page)
+        check = self.rows()[-1]["check"]
+        self.assertEqual((check["blocked"], check["code_lines"]), (True, 14))
+
+    def test_a_wrong_citation_on_the_page_is_retried(self):
+        s, chat = self.session("第一層 [1]", html_reply("<p>見 [9]</p>"), html_reply("<p>見 [2]</p>"))
+        s.ask("想法", "問題")
+        self.assertIn("[2]", s.page().page)
+        self.assertIn("[9]", chat.calls[2][-1]["content"])
+
+    def test_the_page_is_logged_and_the_chain_holds(self):
+        s, _ = self.session("第一層 [1]", html_reply("<p>圖</p>"))
+        s.ask("想法", "問題")
+        s.page()
+        row = self.rows()[-1]
+        self.assertEqual((row["event"], row["tier"], row["idea"], row["question"]), ("page", 1, "想法", "問題"))
+        self.assertIn("<p>圖</p>", row["reply"])
+        self.assertTrue(verify(self.log_path).ok)
 
 
 if __name__ == "__main__":

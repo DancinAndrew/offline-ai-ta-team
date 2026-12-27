@@ -16,7 +16,7 @@ from urllib.parse import quote  # noqa: E402
 
 import gradio as gr  # noqa: E402
 
-from . import config, index, review, tutor  # noqa: E402
+from . import config, htmlpage, index, review, tutor  # noqa: E402
 from .ingest import PageLink  # noqa: E402
 from .retrieve import Retriever  # noqa: E402
 from .textutil import clean_text  # noqa: E402
@@ -108,6 +108,12 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
         return (history, tier_status(session.tier), sources_markdown(reply) if reply.called_model else gr.update(),
                 gr.update(interactive=session.tier < tutor.MAX_TIER))
 
+    def tutor_page(history: list, request: gr.Request):
+        reply = tutor_for(request).page()
+        history = list(history or []) + [{"role": "user", "content": "Show as a page"},
+                                         {"role": "assistant", "content": reply.text}]
+        return history, gr.update(value=htmlpage.frame(reply.page) if reply.page else "", visible=bool(reply.page))
+
     def tutor_new(request: gr.Request):
         session = tutor_for(request)
         notice = session.new_question()
@@ -172,11 +178,13 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                                         scale=1)
                     tier = gr.Markdown(tier_status(1), elem_classes="status")
                 tchat = gr.Chatbot(height=460, label=TUTOR_TAB, group_consecutive_messages=False, latex_delimiters=LATEX)
+                page_view = gr.HTML(visible=False)
                 idea = gr.Textbox(label="我的想法（必填）", placeholder="先寫你自己的想法：你覺得是什麼、打算怎麼做、卡在哪裡", lines=2)
                 question = gr.Textbox(label="問題", placeholder="你想問的問題", lines=2)
                 with gr.Row():
                     ask = gr.Button("送出", variant="primary", interactive=False)
                     more = gr.Button("More hints")
+                    page = gr.Button("Show as a page")
                     new = gr.Button("New question")
                 with gr.Accordion("出處原文", open=False):
                     sources = gr.Markdown("（還沒有出處）")
@@ -186,6 +194,10 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                           api_name="tutor_ask")
                 more.click(tutor_more, tchat, [tchat, tier, sources, more], api_name="tutor_more")
                 new.click(tutor_new, None, [tchat, tier, sources, more], api_name="tutor_new")
+                page.click(tutor_page, tchat, [tchat, page_view], api_name="tutor_page")
+                # A page belongs to the hint it was made from, so it goes away when the next one is asked for.
+                gr.on([ask.click, more.click, new.click], lambda: gr.update(value="", visible=False), None, page_view,
+                      queue=False, api_visibility="private")
                 stage.change(tutor_stage, stage, None, queue=False)
     # One request at a time: the session and the index are shared, and a double click waits its turn.
     demo.queue(default_concurrency_limit=1)

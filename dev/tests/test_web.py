@@ -115,6 +115,22 @@ class TutorTabTest(unittest.TestCase):
         self.assertEqual([(r["event"], r["source"], r["stage"]) for r in rows],
                          [("ask", "web", "modeling"), ("more", "web", "modeling"), ("new", "web", "modeling")])
 
+    def test_show_as_a_page(self):
+        replies = iter(["先看評分方式 [1]。", "```html\n<p>圖解 [1]</p>\n```"])
+        demo = web.build(FakeRetriever([chunk()]), tutor_retriever=FakeTutorRetriever([chunk()]),
+                         tutor_log=TutorLog(self.log_path),
+                         tutor_chat=lambda messages, **kw: llm.ChatResult(next(replies), "", 0.01, 1, 1))
+        fn = {f.api_name: f.fn for f in demo.fns.values()}
+        history, view = fn["tutor_page"]([], self.request)
+        self.assertEqual(history[-1]["content"], tutor.NO_HINT_YET)
+        self.assertFalse(view["visible"])
+        history, *_ = fn["tutor_ask"]("task", "想法", "問題", history, self.request)
+        history, view = fn["tutor_page"](history, self.request)
+        self.assertIn("第 1 層", history[-1]["content"])
+        self.assertTrue(view["visible"])
+        self.assertIn('sandbox=""', view["value"])
+        self.assertIn("圖解 [1]", view["value"])
+
     def test_aicup_folder_is_not_served(self):
         self.assertFalse(any("AICUP2026" in folder for folder in web.slide_folders(FakeTutorRetriever([chunk()]))))
 

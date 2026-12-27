@@ -8,6 +8,8 @@ The program owns the rules; the prompt only sets the tone:
   whether the student is still stuck) can replace it.
 - Every question needs the student's idea first (IdeaRequired); the web page and the terminal both enforce it.
 - Every reply passes ``outputcheck.enforce`` before the student sees it.
+- Show as a page draws the last hint again as an HTML page (htmlpage). It adds no hint: the tier stays, the page
+  passes the same Output Check, and it is not part of the thread the model sees later.
 - Every event is written to the hash-chained log (tutorlog).
 """
 
@@ -19,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, llm, outputcheck
+from . import config, explain, htmlpage, llm, outputcheck
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -34,12 +36,17 @@ K = 4                    # passages per answer, numbered [1]-[4]
 # docs is split into many parts and otherwise fills all four slots (A4 round 2).
 POOL = 20
 OPTIONS = {"temperature": 0.0, "top_p": 0.8, "top_k": 20, "presence_penalty": 0.0, "num_predict": 900, "seed": 7}
+PAGE_OPTIONS = {**OPTIONS, "num_predict": 3000}   # a page needs far more tokens than a hint
+PAGE_ATTEMPTS = 2
 TUTOR_DIR = "tutor"
 
 NO_QUESTION_YET = "還沒有問題。先填「我的想法」和問題送出，之後才能按 More hints。"
 LAST_TIER = "已經是最後一層（第 3 層）。可以說說你試了什麼、卡在哪裡，或按 New question 換一個問題。"
 NEW_THREAD = "已開始新的問題串，回到第 1 層。"
 IDEA_REQUIRED = "請先寫下你的想法，再送出問題。"
+NO_HINT_YET = "還沒有提示可以做成網頁。先填「我的想法」和問題送出，之後才能按 Show as a page。"
+PAGE_MISSING = "沒有完整的 ```html 區塊"
+PAGE_FAILED = "這次沒有做出可以顯示的網頁。上面的文字提示不變，可以再按一次 Show as a page。"
 
 
 class IdeaRequired(ValueError):
@@ -77,6 +84,16 @@ class TutorReply:
 
     def sources(self) -> list[str]:
         return [f"[{n}] {c.location}（{c.file}）" for n, c in enumerate(self.passages, start=1)]
+
+
+@dataclass
+class PageReply:
+    page: str | None                   # the HTML source, or None when there is no page to show
+    text: str                          # what the chat says about it
+    tier: int
+    attempts: int = 0
+    seconds: float = 0.0
+    called_model: bool = True
 
 
 def section_key(chunk: Chunk) -> tuple[str, str]:
@@ -125,6 +142,12 @@ def more_note(tier: int) -> str:
     rule = harness_section(explain.harness_text(f"{TUTOR_DIR}/tiers.md"), f"第 {tier} 層")
     return (f"我按了 More hints，現在是第 {tier} 層。你上一則回答我已經看過了，不要重複它的句子；"
             f"這一次只給上一則沒有的新內容，照這一層的規則：\n{rule}")
+
+
+def page_note(tier: int) -> str:
+    """What Show as a page asks for: the same hint, at the same tier, as one HTML page."""
+    rule = harness_section(explain.harness_text(f"{TUTOR_DIR}/tiers.md"), f"第 {tier} 層")
+    return explain.harness_text(f"{TUTOR_DIR}/page.md").format(tier=tier, tier_rule=rule)
 
 
 def user_prompt(stage: str, passages: list[Chunk], history: list[Turn], idea: str, question: str) -> str:
@@ -207,17 +230,51 @@ class TutorSession:
         self._log("more", last.idea, last.question, reply.text, reply.passages, reply.check)
         return reply
 
+    def page(self) -> PageReply:
+        """The last hint as an HTML page. The tier and the thread stay as they are."""
+        if not self.thread:
+            return PageReply(None, NO_HINT_YET, self.tier, called_model=False)
+        last = self.thread[-1]
+        started = time.perf_counter()
+        messages = self._follow_up(last.idea, last.question, page_note(self.tier))
+        page, logged = None, None
+        for attempt in range(1, PAGE_ATTEMPTS + 1):
+            reply = self._generate(messages, purpose="tutor-page", options=PAGE_OPTIONS)
+            page = htmlpage.extract(reply)
+            shown = htmlpage.readable_text(page) if page else ""
+            check = outputcheck.check(shown)
+            if logged is None or (check.blocked and not logged.blocked):
+                logged = check   # the log keeps the first page that was blocked, if one was
+            reasons = check.reasons() if page else [PAGE_MISSING]
+            invalid = explain.check_citations(shown, len(self.passages)).invalid
+            if invalid:
+                reasons.append(f"用了不存在的出處編號 {list(invalid)}，只能用 [1] 到 [{len(self.passages)}]")
+            if not reasons:
+                break
+            # At temperature 0 the same request gives the same reply, so the retry says what was wrong.
+            page = None
+            messages = messages + [{"role": "assistant", "content": reply},
+                                   {"role": "user", "content": f"這一頁不能用，原因：{'；'.join(reasons)}。請照同樣的規則重做，"
+                                                               "只輸出一個完整的 ```html 區塊。"}]
+        text = f"第 {self.tier} 層的提示已經做成網頁，在對話下方。" if page else PAGE_FAILED
+        enforced = outputcheck.Enforced(page or text, logged.code_lines, logged.full_definition, logged.blocked,
+                                        logged.blocked and page is not None, logged.blocked and page is None)
+        self._log("page", last.idea, last.question, enforced.reply, self.passages, enforced)
+        return PageReply(page, text, self.tier, attempt, time.perf_counter() - started)
+
+    def _follow_up(self, idea: str, question: str, note: str) -> list[dict[str, str]]:
+        """More hints and Show as a page are follow-ups in the same chat: the previous reply is the assistant's turn
+        and the request is the user's turn. Pasted into one user message instead, the 9B model repeated the
+        previous reply (and the instruction) word for word."""
+        history = self.thread[:-1][-(HISTORY_TURNS - 1):]
+        return [{"role": "system", "content": system_prompt(self.tier)},
+                {"role": "user", "content": user_prompt(self.stage, self.passages, history, idea, question)},
+                {"role": "assistant", "content": self.thread[-1].reply},
+                {"role": "user", "content": note}]
+
     def _answer(self, idea: str, question: str, more: bool) -> TutorReply:
         if more:
-            # More hints is a follow-up in the same chat: the previous reply is the assistant's turn and the
-            # request for the next tier is the user's turn. Pasted into one user message instead, the 9B model
-            # repeated the previous reply (and the instruction) word for word.
-            previous = self.thread[-1]
-            history = self.thread[:-1][-(HISTORY_TURNS - 1):]
-            messages = [{"role": "system", "content": system_prompt(self.tier)},
-                        {"role": "user", "content": user_prompt(self.stage, self.passages, history, idea, question)},
-                        {"role": "assistant", "content": previous.reply},
-                        {"role": "user", "content": more_note(self.tier)}]
+            messages = self._follow_up(idea, question, more_note(self.tier))
         else:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": system_prompt(self.tier)},
@@ -242,8 +299,9 @@ class TutorSession:
         return TutorReply(checked.reply, self.tier, "more" if more else "ask", list(self.passages), checked,
                           not final_citations.invalid, retried)
 
-    def _generate(self, messages: list[dict[str, str]], purpose: str = "tutor") -> str:
-        return self.chat(messages, think=False, options=OPTIONS, purpose=purpose).content.strip()
+    def _generate(self, messages: list[dict[str, str]], purpose: str = "tutor",
+                  options: dict[str, Any] = OPTIONS) -> str:
+        return self.chat(messages, think=False, options=options, purpose=purpose).content.strip()
 
     def _log(self, event: str, idea: str, question: str, reply: str, passages: list[Chunk],
              check: outputcheck.Enforced | None) -> dict[str, Any]:
