@@ -289,5 +289,41 @@ class PageTest(SessionCase):
         self.assertTrue(verify(self.log_path).ok)
 
 
+class ThinkingTest(SessionCase):
+    def session(self, *results, **kwargs):
+        self.calls, results = [], list(results)
+
+        def chat(messages, **options):
+            self.calls.append(options)
+            content, thinking = results.pop(0)
+            return llm.ChatResult(content, thinking, 0.01, 1, 1)
+        return tutor.TutorSession(FakeRetriever(), log=self.log, chat=chat, **kwargs)
+
+    def test_off_by_default(self):
+        s = self.session(("提示 [1]", ""))
+        self.assertEqual(s.ask("想法", "問題").thinking, "")
+        self.assertEqual((self.calls[0]["think"], self.calls[0]["options"]), (False, tutor.OPTIONS))
+
+    def test_the_reasoning_is_returned_and_logged_but_not_sent_back(self):
+        s = self.session(("提示 [1]", "先看學生的想法"), ("第二層 [1]", "再想想"), think=True)
+        self.assertEqual(s.ask("想法", "問題").thinking, "先看學生的想法")
+        self.assertTrue(self.calls[0]["think"])
+        self.assertEqual(self.rows()[-1]["extras"], {"thinking": "先看學生的想法"})
+        self.assertEqual(s.thread[0].reply, "提示 [1]")
+
+    def test_code_in_the_reasoning_follows_the_output_check(self):
+        s = self.session(("提示 [1]", f"完整解法是：\n{LONG_CODE}\n但只能給提示"), think=True)
+        thinking = s.ask("想法", "問題").thinking
+        self.assertNotIn("a13", thinking)
+        self.assertIn("但只能給提示", thinking)
+        self.assertIn(tutor.THINKING_NOTE, thinking)
+
+    def test_thinking_that_never_answers_is_asked_again_without_it(self):
+        s = self.session(("", "想個不停"), ("提示 [1]", ""), think=True)
+        reply = s.ask("想法", "問題")
+        self.assertEqual((reply.text, reply.thinking), ("提示 [1]", ""))
+        self.assertEqual([c["think"] for c in self.calls], [True, False])
+
+
 if __name__ == "__main__":
     unittest.main()

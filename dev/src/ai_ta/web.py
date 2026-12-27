@@ -73,7 +73,7 @@ def sources_markdown(reply: tutor.TutorReply) -> str:
 
 def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | None = None,
           tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None,
-          library: photos.PhotoLibrary | None = None) -> gr.Blocks:
+          tutor_can_think=None, library: photos.PhotoLibrary | None = None) -> gr.Blocks:
     sessions: dict[str, review.ReviewSession] = {}
     tutors: dict[str, tutor.TutorSession] = {}
 
@@ -123,11 +123,23 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 gr.update(interactive=True))
 
     def tutor_extras(request: gr.Request):
-        """What belongs to the last hint but is not in its text: the example photos."""
+        """What belongs to the last hint but is not in its text: the example photos and the reasoning."""
         reply = tutor_for(request).last_reply
         chosen = reply.photos if reply else None
         shown = bool(chosen and (chosen.photos or chosen.notes))
-        return gr.update(value=photos.figures(chosen) if shown else "", visible=shown)
+        thinking = reply.thinking if reply else ""
+        return (gr.update(value=photos.figures(chosen) if shown else "", visible=shown),
+                gr.update(visible=bool(thinking)), thinking)
+
+    def tutor_think(on: bool, request: gr.Request):
+        try:
+            if on and not (tutor_can_think or llm.can_think)():
+                raise llm.OllamaError(f"目前的模型（{config.GENERATION_MODEL}）不支援思考模式。")
+        except llm.OllamaError as exc:
+            gr.Warning(str(exc))
+            on = False
+        tutor_for(request).think = bool(on)
+        return bool(on)
 
     def tutor_attach(paths: list[str] | None, request: gr.Request):
         try:
@@ -203,6 +215,8 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                     tier = gr.Markdown(tier_status(1), elem_classes="status")
                 tchat = gr.Chatbot(height=460, label=TUTOR_TAB, group_consecutive_messages=False, latex_delimiters=LATEX)
                 photo_view = gr.HTML(visible=False)
+                with gr.Accordion("模型的思考過程", open=False, visible=False) as thought_box:
+                    thought = gr.Textbox(show_label=False, lines=8, max_lines=20, interactive=False)
                 page_view = gr.HTML(visible=False)
                 idea = gr.Textbox(label="我的想法（必填）", placeholder="先寫你自己的想法：你覺得是什麼、打算怎麼做、卡在哪裡", lines=2)
                 question = gr.Textbox(label="問題", placeholder="你想問的問題", lines=2)
@@ -216,12 +230,14 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 with gr.Accordion("選項", open=False):
                     with gr.Row():
                         remember = gr.Checkbox(False, label=f"記得前 {memory.QUESTIONS} 題（可以接著追問）", scale=3)
+                        think = gr.Checkbox(False, label="顯示思考過程（比較慢）", scale=2)
                         forget = gr.Button("清除記憶", size="sm", scale=1)
                 with gr.Accordion("出處原文", open=False):
                     sources = gr.Markdown("（還沒有出處）")
                 # The send button stays off until the idea is filled in; tutor_ask checks again on the server.
                 idea.change(lambda text: gr.update(interactive=bool((text or "").strip())), idea, ask, queue=False)
-                extras = {"fn": tutor_extras, "inputs": None, "outputs": photo_view, "queue": False}
+                extras = {"fn": tutor_extras, "inputs": None, "outputs": [photo_view, thought_box, thought],
+                          "queue": False}
                 ask.click(tutor_ask, [stage, idea, question, tchat], [tchat, idea, question, tier, sources, more],
                           api_name="tutor_ask").then(**extras, api_name="tutor_extras")
                 more.click(tutor_more, tchat, [tchat, tier, sources, more],
@@ -240,6 +256,7 @@ def build(retriever: Retriever, events=None, *, tutor_retriever: Retriever | Non
                 ask.click(lambda idea, question: None if (idea or "").strip() and (question or "").strip() else gr.skip(),
                           [idea, question], files, api_visibility="private")
                 remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
+                think.input(tutor_think, think, think, queue=False, api_name="tutor_think")
                 forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
     # One request at a time: the session and the index are shared, and a double click waits its turn.
     demo.queue(default_concurrency_limit=1)

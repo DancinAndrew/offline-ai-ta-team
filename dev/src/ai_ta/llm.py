@@ -60,9 +60,18 @@ def ollama_version(timeout: float = 5) -> str:
         return "unknown"
 
 
+def _capable(capability: str, model: str, timeout: float) -> bool:
+    return capability in (_post("/api/show", {"model": model}, timeout).get("capabilities") or [])
+
+
 def can_see(model: str = config.GENERATION_MODEL, timeout: float = 10) -> bool:
     """Whether Ollama lists the model as able to read images."""
-    return "vision" in (_post("/api/show", {"model": model}, timeout).get("capabilities") or [])
+    return _capable("vision", model, timeout)
+
+
+def can_think(model: str = config.GENERATION_MODEL, timeout: float = 10) -> bool:
+    """Whether Ollama lists the model as able to think before it answers; asking one that cannot is an error."""
+    return _capable("thinking", model, timeout)
 
 
 def without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

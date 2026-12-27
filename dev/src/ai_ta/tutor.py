@@ -50,6 +50,7 @@ NO_HINT_YET = "還沒有提示可以做成網頁。先填「我的想法」和�
 CANNOT_SEE = "目前的模型（{model}）看不懂圖片，所以沒有附上。可以改用文字描述，或換一個支援圖片的模型。"
 IMAGE_NOTE = ("學生附了 {n} 張圖片：{names}。可以用圖片裡看得到的內容來引導，並說明那是從圖片看到的；"
               "圖片不是文件段落，不用標編號。看不清楚就直接說，不要猜標註或答案。")
+THINKING_NOTE = "（思考過程裡的程式碼超過助教能給的範圍，已經拿掉。）"
 PAGE_MISSING = "沒有完整的 ```html 區塊"
 PAGE_FAILED = "這次沒有做出可以顯示的網頁。上面的文字提示不變，可以再按一次 Show as a page。"
 
@@ -86,6 +87,7 @@ class TutorReply:
     citation_retry: bool = False
     seconds: float = 0.0
     called_model: bool = True
+    thinking: str = ""                       # the reasoning behind the reply, with thinking on
     photos: photos.Selection | None = None   # example photos for the student; the model does not see them
 
     def sources(self) -> list[str]:
@@ -150,6 +152,15 @@ def more_note(tier: int) -> str:
             f"這一次只給上一則沒有的新內容，照這一層的規則：\n{rule}")
 
 
+def shown_thinking(text: str) -> str:
+    """The reasoning as the student may see it. It follows the same code limit as a reply: a model that plans a full
+    solution before giving a hint would otherwise hand it over here."""
+    text = text.strip()
+    if not outputcheck.check(text).blocked:
+        return text
+    return f"{outputcheck.strip_code(text)}\n\n{THINKING_NOTE}".strip()
+
+
 def page_note(tier: int) -> str:
     """What Show as a page asks for: the same hint, at the same tier, as one HTML page."""
     rule = harness_section(explain.harness_text(f"{TUTOR_DIR}/tiers.md"), f"第 {tier} 層")
@@ -186,7 +197,8 @@ class TutorSession:
     def __init__(self, retriever: Retriever | None, *, source: str = "cli", session_id: str | None = None,
                  log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
                  remember: bool = False, can_see: Callable[[], bool] | None = None,
-                 library: photos.PhotoLibrary | None = None) -> None:
+                 library: photos.PhotoLibrary | None = None,
+                 think: bool = False) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -202,6 +214,8 @@ class TutorSession:
         self.images: list[images.Attachment] = []     # of the thread on screen
         self.can_see = can_see or llm.can_see
         self.library = library
+        self.think = think
+        self._thinking = ""              # behind the last reply the model gave
         self.last_reply: TutorReply | None = None     # of the thread on screen
         self.search_query = ""           # what the documents were searched for, when it was rewritten
 
@@ -371,10 +385,18 @@ class TutorSession:
         shown = self.library.select(question, checked.reply) if self.library else None
         text = photos.strip_tags(checked.reply) if self.library else checked.reply
         return TutorReply(text, self.tier, "more" if more else "ask", list(self.passages), checked,
-                          not final_citations.invalid, retried, photos=shown)
+                          not final_citations.invalid, retried, thinking=shown_thinking(self._thinking), photos=shown)
 
     def _generate(self, messages: list[dict[str, str]], purpose: str = "tutor",
                   options: dict[str, Any] = OPTIONS) -> str:
+        self._thinking = ""
+        if self.think and options is OPTIONS:    # hints only: a page or a search query is not worth the wait
+            result = self.chat(messages, think=True, purpose=purpose, options={
+                **OPTIONS, **config.THINK_OPTIONS, "num_predict": OPTIONS["num_predict"] + config.THINK_EXTRA_TOKENS})
+            if result.content.strip():
+                self._thinking = result.thinking
+                return result.content.strip()
+            # It thought until the token limit and never answered: answer without thinking.
         return self.chat(messages, think=False, options=options, purpose=purpose).content.strip()
 
     def _log(self, event: str, idea: str, question: str, reply: str, passages: list[Chunk],
@@ -384,6 +406,8 @@ class TutorSession:
             extras["remembered"] = [turn.question for turn in self.remembered()]
         if event != "new" and self.images:
             extras["images"] = [image.record() for image in self.images]
+        if shown and shown.thinking:
+            extras["thinking"] = shown.thinking
         if shown and shown.photos and shown.photos.photos:
             extras["photos"] = [f"{p.variant}/{p.name}".lstrip("/") for p in shown.photos.photos]
         if event != "new" and self.search_query:
