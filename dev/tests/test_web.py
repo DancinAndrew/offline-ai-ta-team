@@ -149,12 +149,18 @@ class TutorTabTest(unittest.TestCase):
                          tutor_log=TutorLog(self.log_path), tutor_chat=advanced_chat, tutor_advanced=True)
         more = next(c for c in demo.get_config_file()["components"] if c["type"] == "button"
                     and c["props"].get("value") == "More hints")
-        self.assertFalse(more["props"]["visible"])
-        ask = next(f.fn for f in demo.fns.values() if f.api_name == "tutor_ask")
+        self.assertTrue(more["props"].get("visible", True))
+        fn = {f.api_name: f.fn for f in demo.fns.values()}
+        ask = fn["tutor_ask"]
         history, *_ = ask("modeling", "我想試閾值", "怎麼驗證？", [], self.request)
+        history, _, _, tier, *_ = ask("modeling", "試了但還是沒改善", "接下來看哪裡？", history, self.request)
+        self.assertIn("第 1 層", tier)
+        fn["tutor_adaptive"](True, self.request)
         history, _, _, tier, *_ = ask("modeling", "試了但還是沒改善", "接下來看哪裡？", history, self.request)
         self.assertIn("第 2 層", tier)
         self.assertIn("第 2 層", history[-1]["content"])
+        _, tier, *_ = fn["tutor_more"](history, self.request)
+        self.assertIn("第 3 層", tier)
 
     def test_show_as_a_page(self):
         replies = iter(["先看評分方式 [1]。", "```html\n<p>圖解 [1]</p>\n```"])

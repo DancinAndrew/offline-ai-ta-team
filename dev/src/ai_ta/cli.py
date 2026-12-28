@@ -442,8 +442,7 @@ def cmd_tutor(args: argparse.Namespace) -> int:
     conns: list = []
     session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage,
                                  remember=args.remember, advanced=config.TUTOR_ADVANCED)
-    more_help = "" if session.advanced else "、/more"
-    console.print(f"AI CUP 引導模式，階段：{tutor.STAGE_NAMES[session.stage]}。指令：/stage <名稱>{more_help}、/new、/quit"
+    console.print(f"AI CUP 引導模式，階段：{tutor.STAGE_NAMES[session.stage]}。指令：/stage <名稱>、/more、/new、/quit"
                   f"（階段：{'、'.join(tutor.STAGES)}）")
     while True:
         try:

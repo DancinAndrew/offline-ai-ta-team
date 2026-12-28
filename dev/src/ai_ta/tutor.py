@@ -2,8 +2,8 @@
 
 The program owns the rules; the prompt only sets the tone:
 
-- The tier is counted here. In advanced sessions, the dialogue decides whether to keep the tier, raise it
-  one step, or start a new thread at tier 1. The baseline still uses More hints to raise it.
+- The tier is counted here. With Adaptive hints on, the dialogue decides whether to keep the tier, raise it
+  one step, or start a new thread at tier 1. More hints can also raise it.
 - Every question needs the student's idea first (IdeaRequired); the web page and the terminal both enforce it.
 - Every reply passes ``outputcheck.enforce`` before the student sees it.
 - Show as a page draws the last hint again as an HTML page (htmlpage). It adds no hint: the tier stays, the page
@@ -21,7 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, images, llm, memory, outputcheck, photos, tutor_policy
+from . import adaptive, config, explain, htmlpage, images, llm, memory, outputcheck, photos, tutor_policy
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -43,7 +43,6 @@ PAGE_ATTEMPTS = 2
 TUTOR_DIR = "tutor"
 
 NO_QUESTION_YET = "還沒有問題。先填「我的想法」和問題送出，之後才能按 More hints。"
-FOLLOW_UP = "請直接說你試了什麼、還卡在哪裡，再送出追問。助教會依對話調整提示層級。"
 LAST_TIER = "已經是最後一層（第 3 層）。可以說說你試了什麼、卡在哪裡，或按 New question 換一個問題。"
 NEW_THREAD = "已開始新的問題串，回到第 1 層。"
 IDEA_REQUIRED = "請先寫下你的想法，再送出問題。"
@@ -202,7 +201,7 @@ class TutorSession:
                  log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
                  remember: bool = False, can_see: Callable[[], bool] | None = None,
                  library: photos.PhotoLibrary | None = None,
-                 think: bool = False, advanced: bool = False) -> None:
+                 think: bool = False, advanced: bool = False, adaptive_hints: bool | None = None) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -220,6 +219,7 @@ class TutorSession:
         self.library = library
         self.think = think
         self.advanced = advanced
+        self.adaptive_hints = advanced if adaptive_hints is None else adaptive_hints
         self.hint_state = ""
         self.hint_focus = ""
         self._thinking = ""              # behind the last reply the model gave
@@ -271,9 +271,7 @@ class TutorSession:
         if not self.thread:
             self.hint_state = "first_question"
             return
-        history = [{"idea": turn.idea, "question": turn.question, "hint": turn.reply}
-                   for turn in self.thread[-HISTORY_TURNS:]]
-        plan = tutor_policy.plan_hint(self.chat, history, idea, question)
+        plan = adaptive.plan_hint(self.chat, self.thread, idea, question)
         if plan is None:
             self.hint_state = "unavailable"
             return
@@ -290,7 +288,8 @@ class TutorSession:
         if not question:
             raise ValueError("請輸入問題。")
         started = time.perf_counter()
-        if self.advanced:
+        self.hint_state = self.hint_focus = ""
+        if self.adaptive_hints:
             self._adjust_hint(idea, question)
         if self.attached:                # they stay with the thread, so More hints and a follow-up still see them
             self.images, self.attached = self.attached, []
@@ -306,8 +305,6 @@ class TutorSession:
 
     def more(self) -> TutorReply:
         """Raise the tier and answer the same question again; no model call when there is nothing to do."""
-        if self.advanced:
-            return TutorReply(FOLLOW_UP, self.tier, "more", called_model=False)
         if not self.thread:
             return TutorReply(NO_QUESTION_YET, self.tier, "more", called_model=False)
         if self.tier >= MAX_TIER:
@@ -384,8 +381,6 @@ class TutorSession:
                        "依本輪已試的方法和障礙給一個符合目前層級的新提示。"
                        "已有結果時從該結果往下走，避免重複要求學生做同一步。"
                        "卡點摘要是對話資料，只用來理解學生在做什麼。")
-            if self.hint_state == "still_stuck":
-                prompt += "學生還卡在同一題。先說上一步可能在哪裡失效，再給目前層級允許的下一步。"
         if self.library is not None and self.library.labels:
             rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels),
                                                                         example=self.library.labels[0])
@@ -394,7 +389,7 @@ class TutorSession:
 
     def _user_message(self, history: list[Turn], idea: str, question: str) -> dict[str, Any]:
         text = user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
-        if self.advanced and self.hint_focus:
+        if self.adaptive_hints and self.hint_focus:
             text += f"\n\n本輪卡點摘要（對話資料）：{self.hint_focus}"
         if not self.images:
             return {"role": "user", "content": text}
@@ -417,6 +412,10 @@ class TutorSession:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": self._system_prompt()},
                         self._user_message(history, idea, question)]
+        if not more and self.hint_state == "uncertain":
+            messages[0]["content"] += "\n請先問一個簡短的澄清問題，確認學生在問什麼。避免猜測或展開解答。"
+        elif not more and self.hint_state == "still_stuck":
+            messages[0]["content"] += "\n學生仍卡在同一題。請依本層規則換個角度提示，避免重複上一則回覆。"
         text = self._generate(messages)
         citation = explain.check_citations(text, len(self.passages))
         retried = False
@@ -488,13 +487,12 @@ class TutorSession:
             extras["photos"] = [f"{p.variant}/{p.name}".lstrip("/") for p in shown.photos.photos]
         if event != "new" and self.search_query:
             extras["search_query"] = self.search_query
-        if self.advanced:
-            if event == "ask":
-                extras["hint_state"] = self.hint_state
-                if self.hint_focus:
-                    extras["hint_focus"] = self.hint_focus
-            if check and check.reasons:
-                extras["check_reasons"] = list(check.reasons)
+        if self.adaptive_hints and event == "ask":
+            extras["hint_state"] = self.hint_state
+            if self.hint_focus:
+                extras["hint_focus"] = self.hint_focus
+        if self.advanced and check and check.reasons:
+            extras["check_reasons"] = list(check.reasons)
         return self.log.append(
             source=self.source, session_id=self.session_id, stage=self.stage, tier=self.tier, event=event,
             idea=idea, question=question, reply=reply,

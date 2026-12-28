@@ -80,7 +80,7 @@ class AdvancedTutorTest(SessionCase):
         self.assertIn("比較兩次小樣本結果", hints[1])
         self.assertNotIn("前一題", hints[-1])
         self.assertEqual(self.rows()[1]["extras"]["hint_state"], "still_stuck")
-        self.assertFalse(session.more().called_model)
+        self.assertEqual(session.more().tier, 2)
 
     def test_full_solution_below_line_limit_is_rewritten_and_rechecked(self):
         original = "直接套用 `mask = image > threshold`，這就是這一題的完整輸出。"

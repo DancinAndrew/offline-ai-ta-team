@@ -83,7 +83,7 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
         if key not in tutors:
             tutors[key] = tutor.TutorSession(tutor_retriever, source="web", session_id=key,
                                              log=tutor_log or TutorLog(), chat=tutor_chat, can_see=tutor_can_see,
-                                             library=library, advanced=tutor_advanced)
+                                             library=library, advanced=tutor_advanced, adaptive_hints=False)
         return tutors[key]
 
     def tutor_ask(stage: str, idea: str, question: str, history: list, request: gr.Request):
@@ -97,6 +97,8 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
             return (history + [{"role": "assistant", "content": "請輸入問題。"}], idea, question,
                     tier_status(session.tier), gr.update(), gr.update())
         reply = session.ask(idea, question)
+        if session.hint_state == "new_problem":
+            history = []
         history += [{"role": "user", "content": f"**我的想法**：{idea.strip()}\n\n**問題**：{question.strip()}"},
                     {"role": "assistant", "content": f"（第 {reply.tier} 層）\n\n{reply.text}"}]
         return (history, "", "", tier_status(session.tier), sources_markdown(reply),
@@ -149,6 +151,9 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
             gr.Warning(str(exc))
             return None
         return gr.skip()
+
+    def tutor_adaptive(on: bool, request: gr.Request):
+        tutor_for(request).adaptive_hints = bool(on)
 
     def tutor_remember(on: bool, request: gr.Request):
         tutor_for(request).remember = bool(on)
@@ -226,10 +231,12 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
                     files = gr.File(show_label=False, file_count="multiple", file_types=list(images.TYPES), height=130)
                 with gr.Row():
                     ask = gr.Button("送出", variant="primary", interactive=False)
-                    more = gr.Button("More hints", visible=not tutor_advanced)
+                    more = gr.Button("More hints")
                     page = gr.Button("Show as a page")
                     new = gr.Button("New question")
                 with gr.Accordion("選項", open=False):
+                    adaptive = gr.Checkbox(False, label="Adaptive hints（追問時自動調整提示層級）",
+                                           info="卡關時提高一級，最高第 3 層。也可手動升級或按 New question。")
                     with gr.Row():
                         remember = gr.Checkbox(False, label=f"記得前 {memory.QUESTIONS} 題（可以接著追問）", scale=3)
                         think = gr.Checkbox(False, label="顯示思考過程（比較慢）", scale=2)
@@ -257,6 +264,7 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
                 files.clear(tutor_attach, files, files, api_visibility="private")
                 ask.click(lambda idea, question: None if (idea or "").strip() and (question or "").strip() else gr.skip(),
                           [idea, question], files, api_visibility="private")
+                adaptive.change(tutor_adaptive, adaptive, None, queue=False, api_name="tutor_adaptive")
                 remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
                 think.input(tutor_think, think, think, queue=False, api_name="tutor_think")
                 forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
