@@ -34,6 +34,7 @@ STAGE_NAMES = {"task": "任務與規則", "data": "資料", "modeling": "建模"
 MAX_TIER = 3
 HISTORY_TURNS = 3        # turns of this thread the model sees, counted from the last New question
 K = 4                    # passages per answer, numbered [1]-[4]
+MIN_PASSAGE_SIMILARITY = 0.12  # minimum cosine similarity for a tutor passage
 # Passages come from a wider pool, at most one per top-level section of a file. One running log in the AI CUP
 # docs is split into many parts and otherwise fills all four slots (A4 round 2).
 POOL = 20
@@ -143,7 +144,15 @@ def system_prompt(tier: int) -> str:
 
 
 def passages_block(chunks: list[Chunk]) -> str:
+    if not chunks:
+        return "沒有找到足夠相關的文件段落。請說明資料不足以確認比賽事實，不要猜測或標出處編號。"
     return "\n\n".join(f"[{n}] {c.location}\n{clean_text(c.text)}" for n, c in enumerate(chunks, start=1))
+
+
+def citation_rule(passage_count: int) -> str:
+    if passage_count == 0:
+        return "這次沒有可引用的文件段落，請不要標出處編號"
+    return f"只能用 [1] 到 [{passage_count}]"
 
 
 def more_note(tier: int) -> str:
@@ -259,7 +268,9 @@ class TutorSession:
         if self.attached:                # they stay with the thread, so More hints and a follow-up still see them
             self.images, self.attached = self.attached, []
         started = time.perf_counter()
-        self.passages = diverse(self.retriever.search(f"{self._standalone(question)}\n{idea}", k=POOL), K)
+        query = f"{self._standalone(question)}\n{idea}"
+        hits = self.retriever.search(query, k=POOL)  # default vector search returns cosine similarity
+        self.passages = diverse((hit for hit in hits if hit.score >= MIN_PASSAGE_SIMILARITY), K)
         reply = self._answer(idea, question, more=False)
         reply.seconds = time.perf_counter() - started
         self.last_reply = reply
@@ -317,7 +328,7 @@ class TutorSession:
             reasons = check.reasons() if page else [PAGE_MISSING]
             invalid = explain.check_citations(shown, len(self.passages)).invalid
             if invalid:
-                reasons.append(f"用了不存在的出處編號 {list(invalid)}，只能用 [1] 到 [{len(self.passages)}]")
+                reasons.append(f"用了不存在的出處編號 {list(invalid)}，{citation_rule(len(self.passages))}")
             if not reasons:
                 break
             # At temperature 0 the same request gives the same reply, so the retry says what was wrong.
@@ -367,7 +378,7 @@ class TutorSession:
         retried = False
         if citation.invalid:   # a wrong passage number: retry once (decision 0008 §3)
             retried = True
-            note = (f"你的回答用了不存在的出處編號 {list(citation.invalid)}，只能用 [1] 到 [{len(self.passages)}]。"
+            note = (f"你的回答用了不存在的出處編號 {list(citation.invalid)}，{citation_rule(len(self.passages))}。"
                     "請重新回答。")
             text = self._generate(messages + [{"role": "assistant", "content": text}, {"role": "user", "content": note}])
             citation = explain.check_citations(text, len(self.passages))

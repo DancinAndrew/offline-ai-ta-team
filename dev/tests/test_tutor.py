@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ai_ta import llm, tutor
 from ai_ta.ingest import Chunk
@@ -138,6 +139,27 @@ class TutorTest(SessionCase):
         reply = s.ask("想法", "問題")
         self.assertEqual((reply.text, reply.citation_retry, reply.citations_ok), ("對的出處 [2]", True, True))
         self.assertEqual(len(chat.calls), 2)
+
+    def test_search_filters_weak_passages_and_keeps_the_threshold(self):
+        s, chat = self.session("提示 [1]")
+        hits = [Hit(chunk("符合門檻"), tutor.MIN_PASSAGE_SIMILARITY),
+                Hit(chunk("低分段落"), tutor.MIN_PASSAGE_SIMILARITY - 0.01)]
+        with patch.object(s.retriever, "search", return_value=hits):
+            reply = s.ask("想法", "問題")
+
+        self.assertEqual(reply.passages, [hits[0].chunk])
+        self.assertNotIn("低分段落", chat.calls[0][1]["content"])
+        self.assertEqual([p["chunk_id"] for p in self.rows()[0]["passages"]], [hits[0].chunk.chunk_id])
+
+    def test_no_relevant_passages_prompts_for_an_answer_without_citations(self):
+        s, chat = self.session("錯的出處 [1]", "文件資料不足，先確認題目的範圍。")
+        with patch.object(s.retriever, "search", return_value=[Hit(chunk("低分段落"), 0.0)]):
+            reply = s.ask("想法", "問題")
+
+        self.assertEqual(reply.sources(), [])
+        self.assertIn("沒有找到足夠相關的文件段落", chat.calls[0][1]["content"])
+        self.assertIn("請不要標出處編號", chat.calls[1][-1]["content"])
+        self.assertTrue(reply.citation_retry and reply.citations_ok)
 
     def test_long_code_is_rewritten(self):
         s, chat = self.session(LONG_CODE, "改寫後：先記住最好的分數 [1]。")
