@@ -137,6 +137,25 @@ class TutorTabTest(unittest.TestCase):
         self.assertEqual([(r["event"], r["source"], r["stage"]) for r in rows],
                          [("ask", "web", "modeling"), ("more", "web", "modeling"), ("new", "web", "modeling")])
 
+    def test_advanced_web_raises_the_tier_on_a_follow_up(self):
+        def advanced_chat(messages, purpose, **kwargs):
+            response = {
+                "tutor-hint-plan": '{"state":"still_stuck","focus":"試過閾值但沒有改善"}',
+                "tutor-solution-check": '{"complete_solution":false}',
+            }.get(purpose, "請用小樣本驗證 [1]。")
+            return llm.ChatResult(response, "", 0.01, 1, 1)
+
+        demo = web.build(None, tutor_retriever=FakeTutorRetriever([chunk()]),
+                         tutor_log=TutorLog(self.log_path), tutor_chat=advanced_chat, tutor_advanced=True)
+        more = next(c for c in demo.get_config_file()["components"] if c["type"] == "button"
+                    and c["props"].get("value") == "More hints")
+        self.assertFalse(more["props"]["visible"])
+        ask = next(f.fn for f in demo.fns.values() if f.api_name == "tutor_ask")
+        history, *_ = ask("modeling", "我想試閾值", "怎麼驗證？", [], self.request)
+        history, _, _, tier, *_ = ask("modeling", "試了但還是沒改善", "接下來看哪裡？", history, self.request)
+        self.assertIn("第 2 層", tier)
+        self.assertIn("第 2 層", history[-1]["content"])
+
     def test_show_as_a_page(self):
         replies = iter(["先看評分方式 [1]。", "```html\n<p>圖解 [1]</p>\n```"])
         demo = web.build(FakeRetriever([chunk()]), tutor_retriever=FakeTutorRetriever([chunk()]),

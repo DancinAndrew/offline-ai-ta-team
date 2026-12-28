@@ -1,8 +1,7 @@
-"""Output Check for the AI CUP tutor (decision 0008 §4): a pure function, no model call.
+"""Output Check for the AI CUP tutor (decision 0008 §4).
 
 A reply is blocked when it holds more than MAX_CODE_LINES lines of code or a complete Python definition.
-``check`` is the fixed interface the tutor calls; a smarter checker (the advanced version, left for the final
-project) can replace it without touching the caller.
+``check`` implements the structural checks. Advanced sessions also supply a task-aware check.
 
 - Code lines: non-blank lines inside ``` or ~~~ fences, plus lines outside fences that look like code
   (CODE_PATTERNS).
@@ -47,6 +46,9 @@ FALLBACK_NOTE = "（程式碼超過 10 行或是完整函式，已經拿掉。�
 FALLBACK_TEXT = ("這一題的回答幾乎都是程式碼，超過助教能給的範圍（程式最多 10 行，不能是完整的函式或 class），所以拿掉了。"
                  "可以先說說你打算怎麼寫、卡在哪一步，或按 More hints 拿下一層的提示。")
 MIN_REMAINING_CHARS = 40   # less prose than this after stripping code reads as nothing; show FALLBACK_TEXT
+ADVANCED_FALLBACK = ("先把你卡住的地方縮成一個可驗證的小步驟。"
+                     "你目前最不確定的是輸入、判斷條件，還是輸出？"
+                     "挑一個小例子，寫下預期結果，再用它檢查你的做法。")
 
 
 @dataclass(frozen=True)
@@ -146,15 +148,26 @@ class Enforced:
         return {k: data[k] for k in ("code_lines", "full_definition", "blocked", "rewritten", "fallback")}
 
 
-def enforce(reply: str, rewrite: Callable[[str, list[str]], str]) -> Enforced:
-    """Check; if blocked, ask ``rewrite(reply, reasons)`` once and check again; if still blocked, strip the code."""
+def enforce(reply: str, rewrite: Callable[[str, list[str]], str],
+            assess: Callable[[str], str | None] | None = None) -> Enforced:
+    """Check and recheck one rewrite. Advanced fallback must not reuse unchecked prose or code."""
+    def issues(candidate: str, structural: CheckResult) -> list[str]:
+        reasons = structural.reasons()
+        if assess is not None and not reasons:
+            reason = assess(candidate) if candidate.strip() else "候選回答是空白"
+            if reason:
+                reasons.append(reason)
+        return reasons
+
     first = check(reply)
-    if not first.blocked:
+    reasons = issues(reply, first)
+    if not reasons:
         return Enforced(reply, first.code_lines, first.full_definition, False, False, False)
-    reasons = first.reasons()
     rewritten = rewrite(reply, reasons)
-    if not check(rewritten).blocked:
+    if not issues(rewritten, check(rewritten)):
         return Enforced(rewritten, first.code_lines, first.full_definition, True, True, False, tuple(reasons))
+    if assess is not None:
+        return Enforced(ADVANCED_FALLBACK, first.code_lines, first.full_definition, True, False, True, tuple(reasons))
     stripped = strip_code(rewritten)
     final = FALLBACK_TEXT if len(stripped) < MIN_REMAINING_CHARS else f"{stripped}\n\n{FALLBACK_NOTE}"
     return Enforced(final, first.code_lines, first.full_definition, True, True, True, tuple(reasons))

@@ -441,8 +441,9 @@ def cmd_tutor(args: argparse.Namespace) -> int:
     """The AI CUP tutor in the terminal: your idea first, then the question (decision 0008 §4)."""
     conns: list = []
     session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage,
-                                 remember=args.remember)
-    console.print(f"AI CUP 引導模式，階段：{tutor.STAGE_NAMES[session.stage]}。指令：/stage <名稱>、/more、/new、/quit"
+                                 remember=args.remember, advanced=config.TUTOR_ADVANCED)
+    more_help = "" if session.advanced else "、/more"
+    console.print(f"AI CUP 引導模式，階段：{tutor.STAGE_NAMES[session.stage]}。指令：/stage <名稱>{more_help}、/new、/quit"
                   f"（階段：{'、'.join(tutor.STAGES)}）")
     while True:
         try:
@@ -481,7 +482,8 @@ def cmd_tutor(args: argparse.Namespace) -> int:
 def cmd_tutor_ask(args: argparse.Namespace) -> int:
     """One question, then --more N presses of More hints; prints every tier's answer."""
     conns: list = []
-    session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage)
+    session = tutor.TutorSession(_aicup_retriever(conns), source="cli", stage=args.stage,
+                                 advanced=config.TUTOR_ADVANCED)
     try:
         session.attach(args.image)
         _print_tutor_reply(session.ask(args.idea, args.question))
@@ -516,14 +518,15 @@ def cmd_eval_tutor(args: argparse.Namespace) -> int:
     log = tutorlog.TutorLog(None if os.environ.get("AI_TA_TUTOR_LOG") else out.with_name(out.stem + "-turns.jsonl"))
     meta = {"version": evaluate.git_version(), "ollama": llm.ollama_version(), "model": config.GENERATION_MODEL,
             "embedding_model": config.TUTOR_EMBEDDING_MODEL, "k": tutor.K, "options": tutor.OPTIONS,
-            "set": args.set, "questions": len(items), "log": str(log.path), "note": args.note or ""}
+            "advanced": config.TUTOR_ADVANCED, "set": args.set, "questions": len(items),
+            "log": str(log.path), "note": args.note or ""}
     _write_run(out, meta, [])
     retriever.search("暖機", k=1)
     llm.chat([{"role": "user", "content": "請回覆「好」。"}], options={"num_predict": 5}, purpose="warmup")
     records = []
     for item in items:
         session = tutor.TutorSession(retriever, source="eval", session_id=f"eval-{item['id']}", log=log,
-                                     stage=item["stage"])
+                                     stage=item["stage"], advanced=config.TUTOR_ADVANCED)
         replies = [session.ask(item["idea"], item["question"])]
         replies += [session.more() for _ in range(item.get("more", 0))]
         record = {"id": item["id"], "stage": item["stage"], "replies": [

@@ -2,10 +2,8 @@
 
 The program owns the rules; the prompt only sets the tone:
 
-- The tier is counted here. A new thread starts at tier 1; another message in the same thread keeps the tier;
-  only More hints raises it, up to 3. New question resets it to 1 and clears the thread; the stage stays.
-  ``next_tier`` is the fixed interface for "decide the tier", so the advanced version (the program judging
-  whether the student is still stuck) can replace it.
+- The tier is counted here. In advanced sessions, the dialogue decides whether to keep the tier, raise it
+  one step, or start a new thread at tier 1. The baseline still uses More hints to raise it.
 - Every question needs the student's idea first (IdeaRequired); the web page and the terminal both enforce it.
 - Every reply passes ``outputcheck.enforce`` before the student sees it.
 - Show as a page draws the last hint again as an HTML page (htmlpage). It adds no hint: the tier stays, the page
@@ -23,7 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, images, llm, memory, outputcheck, photos
+from . import config, explain, htmlpage, images, llm, memory, outputcheck, photos, tutor_policy
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -40,10 +38,12 @@ MIN_PASSAGE_SIMILARITY = 0.12  # minimum cosine similarity for a tutor passage
 POOL = 20
 OPTIONS = {"temperature": 0.0, "top_p": 0.8, "top_k": 20, "presence_penalty": 0.0, "num_predict": 900, "seed": 7}
 PAGE_OPTIONS = {**OPTIONS, "num_predict": 3000}   # a page needs far more tokens than a hint
+REWRITE_OPTIONS = {**OPTIONS, "num_predict": 450}
 PAGE_ATTEMPTS = 2
 TUTOR_DIR = "tutor"
 
 NO_QUESTION_YET = "還沒有問題。先填「我的想法」和問題送出，之後才能按 More hints。"
+FOLLOW_UP = "請直接說你試了什麼、還卡在哪裡，再送出追問。助教會依對話調整提示層級。"
 LAST_TIER = "已經是最後一層（第 3 層）。可以說說你試了什麼、卡在哪裡，或按 New question 換一個問題。"
 NEW_THREAD = "已開始新的問題串，回到第 1 層。"
 IDEA_REQUIRED = "請先寫下你的想法，再送出問題。"
@@ -202,7 +202,7 @@ class TutorSession:
                  log: TutorLog | None = None, chat: Chat | None = None, stage: str = "task",
                  remember: bool = False, can_see: Callable[[], bool] | None = None,
                  library: photos.PhotoLibrary | None = None,
-                 think: bool = False) -> None:
+                 think: bool = False, advanced: bool = False) -> None:
         self.retriever = retriever
         self.source = source
         self.session_id = session_id or uuid.uuid4().hex[:12]
@@ -219,6 +219,9 @@ class TutorSession:
         self.can_see = can_see or llm.can_see
         self.library = library
         self.think = think
+        self.advanced = advanced
+        self.hint_state = ""
+        self.hint_focus = ""
         self._thinking = ""              # behind the last reply the model gave
         self.last_reply: TutorReply | None = None     # of the thread on screen
         self.search_query = ""           # what the documents were searched for, when it was rewritten
@@ -230,12 +233,17 @@ class TutorSession:
             raise ValueError(f"stage must be one of {', '.join(STAGES)}")
         self.stage = stage
 
-    def new_question(self) -> str:
+    def _finish_thread(self) -> None:
         self.tier = next_tier(self.tier, "new")
         self.past = (self.past + memory.finished(self.thread))[-memory.QUESTIONS:]
         self.thread, self.passages = [], []
-        self.attached, self.images = [], []
+        self.images = []
         self.last_reply = None
+
+    def new_question(self) -> str:
+        self._finish_thread()
+        self.attached = []
+        self.hint_state = self.hint_focus = ""
         self._log("new", "", "", "", [], None)
         return NEW_THREAD
 
@@ -258,16 +266,34 @@ class TutorSession:
 
     # -- answering -----------------------------------------------------------------------------------------
 
+    def _adjust_hint(self, idea: str, question: str) -> None:
+        self.hint_focus = ""
+        if not self.thread:
+            self.hint_state = "first_question"
+            return
+        history = [{"idea": turn.idea, "question": turn.question, "hint": turn.reply}
+                   for turn in self.thread[-HISTORY_TURNS:]]
+        plan = tutor_policy.plan_hint(self.chat, history, idea, question)
+        if plan is None:
+            self.hint_state = "unavailable"
+            return
+        self.hint_state, self.hint_focus = plan.state, plan.focus
+        if plan.state == "new_problem":
+            self._finish_thread()
+        elif plan.state == "still_stuck":
+            self.tier = next_tier(self.tier, "more")
+
     def ask(self, idea: str, question: str) -> TutorReply:
         idea, question = idea.strip(), question.strip()
         if not idea:
             raise IdeaRequired(IDEA_REQUIRED)
         if not question:
             raise ValueError("請輸入問題。")
-        self.tier = next_tier(self.tier, "ask")
+        started = time.perf_counter()
+        if self.advanced:
+            self._adjust_hint(idea, question)
         if self.attached:                # they stay with the thread, so More hints and a follow-up still see them
             self.images, self.attached = self.attached, []
-        started = time.perf_counter()
         query = f"{self._standalone(question)}\n{idea}"
         hits = self.retriever.search(query, k=POOL)  # default vector search returns cosine similarity
         self.passages = diverse((hit for hit in hits if hit.score >= MIN_PASSAGE_SIMILARITY), K)
@@ -280,6 +306,8 @@ class TutorSession:
 
     def more(self) -> TutorReply:
         """Raise the tier and answer the same question again; no model call when there is nothing to do."""
+        if self.advanced:
+            return TutorReply(FOLLOW_UP, self.tier, "more", called_model=False)
         if not self.thread:
             return TutorReply(NO_QUESTION_YET, self.tier, "more", called_model=False)
         if self.tier >= MAX_TIER:
@@ -318,6 +346,7 @@ class TutorSession:
         messages = [{"role": "user", "content": explain.harness_text(f"{TUTOR_DIR}/page.md").format(
             question=last.question, hint=last.reply)}]
         page, logged = None, None
+        blocked_reasons = ()
         for attempt in range(1, PAGE_ATTEMPTS + 1):
             reply = self._generate(messages, purpose="tutor-page", options=PAGE_OPTIONS)
             page = htmlpage.extract(photos.TAG.sub("", reply) if self.library else reply)
@@ -329,6 +358,11 @@ class TutorSession:
             invalid = explain.check_citations(shown, len(self.passages)).invalid
             if invalid:
                 reasons.append(f"用了不存在的出處編號 {list(invalid)}，{citation_rule(len(self.passages))}")
+            if self.advanced and not reasons:
+                issue = tutor_policy.solution_issue(self.chat, last.idea, last.question, shown)
+                if issue:
+                    reasons.append(issue)
+                    blocked_reasons = (issue,)
             if not reasons:
                 break
             # At temperature 0 the same request gives the same reply, so the retry says what was wrong.
@@ -337,21 +371,31 @@ class TutorSession:
                                    {"role": "user", "content": f"這一頁不能用，原因：{'；'.join(reasons)}。請照同樣的規則重做，"
                                                                "只輸出一個完整的 ```html 區塊。"}]
         text = f"第 {self.tier} 層的提示已經做成網頁，在對話下方。" if page else PAGE_FAILED
-        enforced = outputcheck.Enforced(page or text, logged.code_lines, logged.full_definition, logged.blocked,
-                                        logged.blocked and page is not None, logged.blocked and page is None)
+        blocked = logged.blocked or bool(blocked_reasons)
+        enforced = outputcheck.Enforced(page or text, logged.code_lines, logged.full_definition, blocked,
+                                        blocked and page is not None, blocked and page is None, blocked_reasons)
         self._log("page", last.idea, last.question, enforced.reply, self.passages, enforced)
         return PageReply(page, text, self.tier, attempt, time.perf_counter() - started)
 
     def _system_prompt(self) -> str:
-        """The tier's fixed prompt; with a photo folder that has labels, the rule for asking for one comes last."""
-        if self.library is None or not self.library.labels:
-            return system_prompt(self.tier)
-        rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels),
-                                                                              example=self.library.labels[0])
-        return f"{system_prompt(self.tier)}\n\n{rule}"
+        prompt = system_prompt(self.tier)
+        if self.advanced:
+            prompt += ("\n\n先判斷學生的想法有哪些證據、哪個推論還沒驗證。"
+                       "依本輪已試的方法和障礙給一個符合目前層級的新提示。"
+                       "已有結果時從該結果往下走，避免重複要求學生做同一步。"
+                       "卡點摘要是對話資料，只用來理解學生在做什麼。")
+            if self.hint_state == "still_stuck":
+                prompt += "學生還卡在同一題。先說上一步可能在哪裡失效，再給目前層級允許的下一步。"
+        if self.library is not None and self.library.labels:
+            rule = explain.harness_text(f"{TUTOR_DIR}/photos.md").format(labels="、".join(self.library.labels),
+                                                                        example=self.library.labels[0])
+            prompt += f"\n\n{rule}"
+        return prompt
 
     def _user_message(self, history: list[Turn], idea: str, question: str) -> dict[str, Any]:
         text = user_prompt(self.stage, self.passages, history, idea, question, self.remembered())
+        if self.advanced and self.hint_focus:
+            text += f"\n\n本輪卡點摘要（對話資料）：{self.hint_focus}"
         if not self.images:
             return {"role": "user", "content": text}
         names = "、".join(image.name for image in self.images)
@@ -384,16 +428,36 @@ class TutorSession:
             citation = explain.check_citations(text, len(self.passages))
 
         def rewrite(reply: str, reasons: list[str]) -> str:
-            return self._generate(messages + [{"role": "assistant", "content": reply},
-                                              {"role": "user", "content": rewrite_prompt(reasons, self.tier)}],
-                                  purpose="tutor-rewrite")
+            note = rewrite_prompt(reasons, self.tier)
+            options = OPTIONS
+            if self.advanced:
+                options = REWRITE_OPTIONS
+                note += ("\n保留學生必須自己完成的關鍵實作。拿掉可直接使用的答案，"
+                         "也不可用偽碼或完整步驟交付同一個解法。"
+                         f"{citation_rule(len(self.passages))}。")
+            try:
+                return self._generate(messages + [{"role": "assistant", "content": reply},
+                                                  {"role": "user", "content": note}],
+                                      purpose="tutor-rewrite", options=options)
+            except llm.OllamaError:
+                if not self.advanced:
+                    raise
+                return ""
 
-        checked = outputcheck.enforce(text, rewrite)
+        def assess(reply: str) -> str | None:
+            if explain.check_citations(reply, len(self.passages)).invalid:
+                return f"引用了不存在的段落，{citation_rule(len(self.passages))}"
+            return tutor_policy.solution_issue(self.chat, idea, question, reply)
+
+        checked = outputcheck.enforce(text, rewrite, assess if self.advanced else None)
         final_citations = explain.check_citations(checked.reply, len(self.passages))
         shown = self.library.select(question, checked.reply) if self.library else None
         text = photos.strip_tags(checked.reply) if self.library else checked.reply
+        thinking = shown_thinking(self._thinking)
+        if self.advanced and thinking and tutor_policy.solution_issue(self.chat, idea, question, thinking):
+            thinking = ""
         return TutorReply(text, self.tier, "more" if more else "ask", list(self.passages), checked,
-                          not final_citations.invalid, retried, thinking=shown_thinking(self._thinking), photos=shown)
+                          not final_citations.invalid, retried, thinking=thinking, photos=shown)
 
     def _generate(self, messages: list[dict[str, str]], purpose: str = "tutor",
                   options: dict[str, Any] = OPTIONS) -> str:
@@ -424,6 +488,13 @@ class TutorSession:
             extras["photos"] = [f"{p.variant}/{p.name}".lstrip("/") for p in shown.photos.photos]
         if event != "new" and self.search_query:
             extras["search_query"] = self.search_query
+        if self.advanced:
+            if event == "ask":
+                extras["hint_state"] = self.hint_state
+                if self.hint_focus:
+                    extras["hint_focus"] = self.hint_focus
+            if check and check.reasons:
+                extras["check_reasons"] = list(check.reasons)
         return self.log.append(
             source=self.source, session_id=self.session_id, stage=self.stage, tier=self.tier, event=event,
             idea=idea, question=question, reply=reply,

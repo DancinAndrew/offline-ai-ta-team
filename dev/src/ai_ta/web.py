@@ -73,7 +73,8 @@ def sources_markdown(reply: tutor.TutorReply) -> str:
 
 def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retriever | None = None,
           tutor_log: TutorLog | None = None, tutor_chat=None, tutor_can_see=None,
-          tutor_can_think=None, library: photos.PhotoLibrary | None = None) -> gr.Blocks:
+          tutor_can_think=None, library: photos.PhotoLibrary | None = None,
+          tutor_advanced: bool = False) -> gr.Blocks:
     sessions: dict[str, review.ReviewSession] = {}
     tutors: dict[str, tutor.TutorSession] = {}
 
@@ -82,7 +83,7 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
         if key not in tutors:
             tutors[key] = tutor.TutorSession(tutor_retriever, source="web", session_id=key,
                                              log=tutor_log or TutorLog(), chat=tutor_chat, can_see=tutor_can_see,
-                                             library=library)
+                                             library=library, advanced=tutor_advanced)
         return tutors[key]
 
     def tutor_ask(stage: str, idea: str, question: str, history: list, request: gr.Request):
@@ -225,7 +226,7 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
                     files = gr.File(show_label=False, file_count="multiple", file_types=list(images.TYPES), height=130)
                 with gr.Row():
                     ask = gr.Button("送出", variant="primary", interactive=False)
-                    more = gr.Button("More hints")
+                    more = gr.Button("More hints", visible=not tutor_advanced)
                     page = gr.Button("Show as a page")
                     new = gr.Button("New question")
                 with gr.Accordion("選項", open=False):
@@ -280,7 +281,8 @@ def launch(port: int = 7860, open_browser: bool = False) -> None:
         tutor_retriever = Retriever(index.connect(config.index_path(config.TUTOR_KB), check_same_thread=False),
                                     model=config.TUTOR_EMBEDDING_MODEL, kb=config.TUTOR_KB)
         tutor_retriever._vectors()
-    demo = build(retriever, tutor_retriever=tutor_retriever, library=photos.from_environment())
+    demo = build(retriever, tutor_retriever=tutor_retriever, library=photos.from_environment(),
+                 tutor_advanced=config.TUTOR_ADVANCED)
     demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=open_browser,
                 allowed_paths=slide_folders(retriever) if retriever else [], footer_links=[], run_history=False,
                 theme=gr.themes.Default(font=FONTS), css=CSS)

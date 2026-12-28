@@ -24,6 +24,8 @@ EVAL_DIR = REPO_ROOT / "dev" / "eval"
 KNOWLEDGE_BASES = ("course", "aicup", "aicup-public")
 # The knowledge base the tutor answers from.
 TUTOR_KB = os.environ.get("AI_TA_TUTOR_KB", "aicup")
+# Keep the original tutor available as a baseline for before/after evaluation.
+TUTOR_ADVANCED = os.environ.get("AI_TA_TUTOR_ADVANCED", "1") != "0"
 AICUP_PRIVATE_DIR = EVAL_DIR / "private" / "aicup"
 # The tutor's turn log is a graded deliverable and append-only; trials point this elsewhere (decision 0008 §4).
 TUTOR_LOG = Path(os.environ.get("AI_TA_TUTOR_LOG", LOG_DIR / "tutor" / "turns.jsonl"))

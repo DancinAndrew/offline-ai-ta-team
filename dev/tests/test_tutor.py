@@ -55,6 +55,66 @@ class SessionCase(unittest.TestCase):
         return [json.loads(l) for l in self.log_path.read_text(encoding="utf-8").splitlines()]
 
 
+class AdvancedTutorTest(SessionCase):
+    @staticmethod
+    def result(text):
+        return llm.ChatResult(text, "", 0.01, 1, 1)
+
+    def test_dialogue_decides_when_to_raise_keep_or_reset_tier(self):
+        plans = iter(["still_stuck", "same_problem", "still_stuck", "still_stuck", "new_problem"])
+        hints = []
+
+        def chat(messages, purpose, **kwargs):
+            if purpose == "tutor-hint-plan":
+                return self.result(json.dumps({"state": next(plans), "focus": "比較兩次小樣本結果"}))
+            if purpose == "tutor-solution-check":
+                return self.result('{"complete_solution":false}')
+            hints.append(messages[-1]["content"])
+            return self.result("請用少量樣本確認。")
+
+        session = tutor.TutorSession(FakeRetriever(), log=self.log, chat=chat, advanced=True)
+        turns = [session.ask("我想看資料", "前一題"), session.ask("我試過了", "還卡住怎麼辦？"),
+                 session.ask("我知道了", "需要記錄哪些結果？"), session.ask("還沒成功", "怎麼查？"),
+                 session.ask("還是卡住", "下一步？"), session.ask("換一題", "新問題")]
+        self.assertEqual([r.tier for r in turns], [1, 2, 2, 3, 3, 1])
+        self.assertIn("比較兩次小樣本結果", hints[1])
+        self.assertNotIn("前一題", hints[-1])
+        self.assertEqual(self.rows()[1]["extras"]["hint_state"], "still_stuck")
+        self.assertFalse(session.more().called_model)
+
+    def test_full_solution_below_line_limit_is_rewritten_and_rechecked(self):
+        original = "直接套用 `mask = image > threshold`，這就是這一題的完整輸出。"
+        hint = "先拿幾個已知像素，檢查亮的像素應對應到什麼輸出。"
+        checked = []
+
+        def chat(messages, purpose, **kwargs):
+            if purpose == "tutor-solution-check":
+                candidate = json.loads(messages[-1]["content"])["candidate"]
+                checked.append(candidate)
+                return self.result(json.dumps({"complete_solution": candidate == original}))
+            return self.result(hint if purpose == "tutor-rewrite" else original)
+
+        session = tutor.TutorSession(FakeRetriever(), log=self.log, chat=chat, advanced=True)
+        reply = session.ask("我打算選出亮像素", "怎麼得到閾值遮罩？")
+        self.assertFalse(tutor.outputcheck.check(original).blocked)
+        self.assertEqual(checked, [original, hint])
+        self.assertEqual(reply.text, hint)
+        self.assertTrue(reply.check.blocked and reply.check.rewritten)
+        self.assertNotIn(original, self.log_path.read_text(encoding="utf-8"))
+
+    def test_judge_unavailable_keeps_unverified_answer_out_of_chat(self):
+        def chat(messages, purpose, **kwargs):
+            if purpose == "tutor-solution-check":
+                return self.result("Invalid JSON")
+            return self.result("這是未檢查的答案。")
+
+        session = tutor.TutorSession(FakeRetriever(), log=self.log, chat=chat, advanced=True)
+        reply = session.ask("想法", "問題")
+        self.assertEqual(reply.text, tutor.outputcheck.ADVANCED_FALLBACK)
+        self.assertTrue(reply.check.fallback)
+        self.assertFalse(reply.check.rewritten)
+
+
 class TutorTest(SessionCase):
     def test_next_tier_interface(self):
         self.assertEqual(tutor.next_tier(1, "ask"), 1)
