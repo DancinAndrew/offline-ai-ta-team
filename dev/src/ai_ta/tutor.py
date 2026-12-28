@@ -2,10 +2,8 @@
 
 The program owns the rules; the prompt only sets the tone:
 
-- The tier is counted here. A new thread starts at tier 1; another message in the same thread keeps the tier;
-  only More hints raises it, up to 3. New question resets it to 1 and clears the thread; the stage stays.
-  ``next_tier`` is the fixed interface for "decide the tier", so the advanced version (the program judging
-  whether the student is still stuck) can replace it.
+- By default only More hints raises the tier. Optional adaptive follow-ups can also raise it
+  one step when stuck. New question clears the thread and resets the tier, keeping the stage.
 - Every question needs the student's idea first (IdeaRequired); the web page and the terminal both enforce it.
 - Every reply passes ``outputcheck.enforce`` before the student sees it.
 - Show as a page draws the last hint again as an HTML page (htmlpage). It adds no hint: the tier stays, the page
@@ -23,7 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, explain, htmlpage, images, llm, memory, outputcheck, photos
+from . import adaptive, config, explain, htmlpage, images, llm, memory, outputcheck, photos
 from .ingest import Chunk
 from .retrieve import Retriever
 from .textutil import clean_text
@@ -212,6 +210,7 @@ class TutorSession:
         self.tier = 1
         self.thread: list[Turn] = []
         self.passages: list[Chunk] = []
+        self.adaptive_hints = False
         self.remember = remember
         self.past: list[Turn] = []       # finished questions, oldest first; used only while remember is on
         self.attached: list[images.Attachment] = []   # waiting for the next question
@@ -264,14 +263,24 @@ class TutorSession:
             raise IdeaRequired(IDEA_REQUIRED)
         if not question:
             raise ValueError("請輸入問題。")
-        self.tier = next_tier(self.tier, "ask")
+        state = None
+        if self.adaptive_hints and self.thread:
+            state = adaptive.classify(self.chat, self.thread, idea, question)
+        target = next_tier(self.tier, "more" if state == "stuck" else "ask")
         if self.attached:                # they stay with the thread, so More hints and a follow-up still see them
             self.images, self.attached = self.attached, []
         started = time.perf_counter()
         query = f"{self._standalone(question)}\n{idea}"
         hits = self.retriever.search(query, k=POOL)  # default vector search returns cosine similarity
         self.passages = diverse((hit for hit in hits if hit.score >= MIN_PASSAGE_SIMILARITY), K)
-        reply = self._answer(idea, question, more=False)
+        # Keep the new question and evidence even when the level rises.
+        previous = self.tier
+        self.tier = target
+        try:
+            reply = self._answer(idea, question, more=False, state=state)
+        except Exception:
+            self.tier = previous
+            raise
         reply.seconds = time.perf_counter() - started
         self.last_reply = reply
         self.thread.append(Turn(idea, question, reply.text, self.tier))
@@ -358,7 +367,7 @@ class TutorSession:
         return {"role": "user", "content": f"{text}\n\n{IMAGE_NOTE.format(n=len(self.images), names=names)}",
                 "images": [image.base64() for image in self.images]}
 
-    def _answer(self, idea: str, question: str, more: bool) -> TutorReply:
+    def _answer(self, idea: str, question: str, more: bool, *, state: str | None = None) -> TutorReply:
         if more:
             # More hints is a follow-up in the same chat: the previous reply is the assistant's turn and the
             # request for the next tier is the user's turn. Pasted into one user message instead, the 9B model
@@ -373,6 +382,10 @@ class TutorSession:
             history = self.thread[-HISTORY_TURNS:]
             messages = [{"role": "system", "content": self._system_prompt()},
                         self._user_message(history, idea, question)]
+        if state == "uncertain":
+            messages[0]["content"] += "\n請先問一個簡短的澄清問題，確認學生目前卡在哪一步，不要猜測或展開解答。"
+        elif state == "stuck":
+            messages[0]["content"] += "\n學生仍有困難。請依本層規則換個角度提示，避免重複上一則回覆。"
         text = self._generate(messages)
         citation = explain.check_citations(text, len(self.passages))
         retried = False

@@ -73,3 +73,14 @@ PYTHONPATH=dev/src ../.venv/bin/python -m unittest discover -s dev/tests
 | `data/index/index.sqlite` | 段落、關鍵字索引、向量；可以重建 |
 | `data/learner/events.jsonl` | 練習紀錄；掌握度和複習時間都從它重算 |
 | `data/logs/llm-calls.jsonl` | 每次呼叫模型的輸入、輸出和耗時 |
+
+### Adaptive hints（AI CUP 網頁，預設關閉）
+
+在「選項」勾選 Adaptive hints。同一題追問時，系統額外呼叫一次本機模型，
+參考最近三輪的文字與這次的問題、想法。首問和手動 More hints 不做分類。
+
+- 仍卡關就升一級，最高第 3 層。自動升級會用最新追問重新檢索，手動按鈕則沿用上一題。
+- 有進展或一般追問維持層級。狀態不明時要求模型先澄清。分類失敗時沿用一般送出流程。
+- 換題請按 New question，回到第 1 層。關閉選項不重設當前層級。
+- 例如先問「EO 和 IR 可以直接縮放嗎？」，再說「我試過縮放，但角落仍對不齊」。若判為卡關，
+  應從第 1 層升到第 2 層。按 More hints 到第 3 層後仍可追問。

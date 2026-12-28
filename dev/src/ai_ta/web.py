@@ -149,6 +149,9 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
             return None
         return gr.skip()
 
+    def tutor_adaptive(on: bool, request: gr.Request):
+        tutor_for(request).adaptive_hints = bool(on)
+
     def tutor_remember(on: bool, request: gr.Request):
         tutor_for(request).remember = bool(on)
 
@@ -229,6 +232,8 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
                     page = gr.Button("Show as a page")
                     new = gr.Button("New question")
                 with gr.Accordion("選項", open=False):
+                    adaptive = gr.Checkbox(False, label="Adaptive hints（追問時自動調整提示層級）",
+                                           info="卡關時提高一級，最高第 3 層。換題請按 New question。")
                     with gr.Row():
                         remember = gr.Checkbox(False, label=f"記得前 {memory.QUESTIONS} 題（可以接著追問）", scale=3)
                         think = gr.Checkbox(False, label="顯示思考過程（比較慢）", scale=2)
@@ -256,6 +261,7 @@ def build(retriever: Retriever | None, events=None, *, tutor_retriever: Retrieve
                 files.clear(tutor_attach, files, files, api_visibility="private")
                 ask.click(lambda idea, question: None if (idea or "").strip() and (question or "").strip() else gr.skip(),
                           [idea, question], files, api_visibility="private")
+                adaptive.change(tutor_adaptive, adaptive, None, queue=False, api_name="tutor_adaptive")
                 remember.change(tutor_remember, remember, None, queue=False, api_name="tutor_remember")
                 think.input(tutor_think, think, think, queue=False, api_name="tutor_think")
                 forget.click(tutor_forget, None, None, queue=False, api_name="tutor_forget")
